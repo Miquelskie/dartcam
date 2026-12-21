@@ -474,7 +474,8 @@ function renderSheet(){
   S.hidden=false;
   S.innerHTML=`<div class="sheet" role="dialog" aria-label="Game menu"><div class="grab"></div>
   <div><h3>Scoring</h3>${sb('shMode',[['camera','Camera'],['tap','Tap the board']],g.mode)}</div>
-  ${cm?`<button id="shCal">Recalibrate the camera</button><div><h3>Camera sensitivity</h3>${sb('shSens',[[34,'Low'],[24,'Medium'],[16,'High']],cam.th)}</div>`:''}
+  ${cm?`<button id="shCal">Recalibrate the camera</button><div><h3>Camera sensitivity</h3>${sb('shSens',[[34,'Low'],[24,'Medium'],[16,'High']],cam.th)}</div>
+  <label class="check"><input type="checkbox" id="shDebug" ${cam.debug?'checked':''}> Show what the camera detects</label>`:''}
   <label class="check"><input type="checkbox" id="shVoice" ${state.setup.voice?'checked':''}> Call scores out loud</label>
   <div class="row"><button id="shStats">Stats</button><button class="pri" id="shEnd">End game</button></div>
   <button id="shClose">Back to the game</button></div>`;
@@ -601,7 +602,7 @@ function renderModal(){
 }
 
 /* ---------- camera & detection ---------- */
-const cam={nudging:-1,drag:-1,sel:-1,stream:null,timer:null,W:320,H:180,prev:null,ref:null,mask:null,maskN:1,stable:0,moving:false,
+const cam={nudging:-1,drag:-1,sel:-1,debug:false,dbg:null,stream:null,timer:null,W:480,H:180,prev:null,ref:null,mask:null,maskN:1,stable:0,moving:false,
   pts:(LS.get('dartcam.cal',null)||[]),calMode:false,drag:-1,hB2I:null,hI2B:null,th:24,cv:null,cx:null,flashT:0};
 
 function solveH(src,dst){
@@ -625,6 +626,7 @@ function computeH(){
 }
 function buildMask(){
   const{W,H}=cam,m=new Uint8Array(W*H);let n=0;
+  { const[a,b]=applyH(cam.hB2I,0,0),[c,d]=applyH(cam.hB2I,170,0),[e,f]=applyH(cam.hB2I,0,170);cam.ppm=(Math.hypot((c-a)*W,(d-b)*H)+Math.hypot((e-a)*W,(f-b)*H))/2/170 }
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){const[bx,by]=applyH(cam.hI2B,(x+.5)/W,(y+.5)/H);if(Math.hypot(bx,by)<=250){m[y*W+x]=1;n++}}
   cam.mask=m;cam.maskN=Math.max(n,1);
 }
@@ -711,51 +713,77 @@ function flashStatus(d){setStatus('Dart: '+d.label+' ('+d.s+')',2);clearTimeout(
 function grab(){
   const v=$('vid'),{W,H}=cam;
   cam.cx.drawImage(v,0,0,W,H);
-  const d=cam.cx.getImageData(0,0,W,H).data,g=new Uint8Array(W*H);
-  for(let i=0,j=0;i<g.length;i++,j+=4)g[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8;
+  const d=cam.cx.getImageData(0,0,W,H).data,g=new Uint8Array(W*H*3);
+  for(let i=0,j=0;i<g.length;i+=3,j+=4){g[i]=d[j];g[i+1]=d[j+1];g[i+2]=d[j+2]}
   return g;
 }
+// sizes in processing pixels, from the calibration: a dart is roughly 110 mm long
+const dartLen=()=>110*(cam.ppm||1);
+const limits=()=>{const L=dartLen();return{trig:Math.max(8,0.12*L),min:Math.max(10,0.22*L),big:cam.maskN*0.15}};
+const cdiff=(a,b,i)=>{const j=i*3;return Math.max(Math.abs(a[j]-b[j]),Math.abs(a[j+1]-b[j+1]),Math.abs(a[j+2]-b[j+2]))};
 function tick(){
   const v=$('vid');
   if(!cam.stream||!v.videoWidth||cam.calMode||!cam.hI2B||!cam.mask||!state.game||state.game.mode!=='camera'||state.game.over||state.modal||state.screen!=='game')return;
   const g=grab();
-  if(!cam.prev){cam.prev=g;cam.ref=g;return}
-  const m=cam.mask,th=cam.th;let mot=0;
-  for(let i=0;i<g.length;i++)if(m[i]&&Math.abs(g[i]-cam.prev[i])>th)mot++;
-  cam.prev=g;
-  if(mot>cam.maskN*0.0018){cam.moving=true;cam.stable=0;return}
-  if(++cam.stable!==4||!cam.moving)return;
-  cam.moving=false;
-  evaluate(g);
+  if(!cam.prev||cam.prev.length!==g.length){cam.prev=g;cam.ref=g;return}
+  const m=cam.mask,th=cam.th,lim=limits(),N=m.length,pv=cam.prev;let mot=0;
+  for(let i=0;i<N;i++)if(m[i]&&cdiff(g,pv,i)>th)mot++;
+  cam.prev=g;cam.lastMot=mot;
+  if(mot>lim.trig){cam.moving=true;cam.stable=0;if(cam.debug)debugStatus('Movement');return}
+  cam.stable++;
+  // look once things have been still for ~0.45 s after movement, and every ~1.5 s anyway
+  if((cam.stable===4&&cam.moving)||cam.stable%14===0){cam.moving=false;evaluate(g)}
+  else if(cam.debug&&cam.stable%3===0)debugDraw(null);
 }
 function evaluate(g){
-  const{W,H,mask:m,ref}=cam,th=cam.th+6,ch=new Uint8Array(W*H);let cnt=0;
-  for(let i=0;i<g.length;i++)if(m[i]&&Math.abs(g[i]-ref[i])>th){ch[i]=1;cnt++}
+  const{W,H,mask:m,ref}=cam,th=cam.th+6,ch=new Uint8Array(W*H),lim=limits();let cnt=0;
+  for(let i=0;i<ch.length;i++)if(m[i]&&cdiff(g,ref,i)>th){ch[i]=1;cnt++}
   const G=state.game;
-  if(cnt<cam.maskN*0.0012){cam.ref=g;return}
+  cam.lastCnt=cnt;
+  if(cnt<lim.min){cam.ref=g;if(cam.debug){debugDraw(ch);debugStatus('No dart')}return}
+  if(cnt>lim.big){cam.ref=g;if(G.await){pushUndo();advance();save();render();setStatus('Darts pulled: next player',1)}else setStatus('Big change seen: board reset',1);if(cam.debug)debugDraw(ch);return}
   if(G.await){cam.ref=g;pushUndo();advance();save();render();setStatus('Darts pulled: next player',1);return}
-  if(cnt>cam.maskN*0.15){cam.ref=g;setStatus('Big change seen: board reset',1);return}
-  const tip=findTip(ch,W,H);cam.ref=g;
-  if(!tip)return;
+  // a dart falling out makes the picture go back to how it was before that dart: don't count it
+  if(!G.turn.d.length)cam.befores=[];
+  for(const bf of cam.befores||[]){let sd=0,n=0;for(let i=0;i<ch.length;i++)if(ch[i]){sd+=cdiff(g,bf,i);n++}
+    if(n&&sd/n<th*0.6){cam.ref=g;setStatus('A dart came out of the board: not counted. Fix it by tapping it if needed.',1);return}}
+  const tip=findTip(ch,W,H,lim.min,dartLen());
+  if(cam.debug)debugDraw(ch,tip);
+  if(!tip){cam.ref=g;if(cam.debug)debugStatus('Change too scattered for a dart');return}
+  (cam.befores=cam.befores||[]).push(ref);if(cam.befores.length>3)cam.befores.shift();
+  cam.ref=g;
   const[bx,by]=applyH(cam.hI2B,(tip[0]+.5)/W,(tip[1]+.5)/H);
   throwDart(scoreAt(bx,by),true);
 }
-function findTip(ch,W,H){
+// detection view: changed pixels in red over the camera picture, plus the numbers
+function debugDraw(ch,tip){
+  if(ch)cam.dbg={ch,tip,t:performance.now()};
+  drawOverlay();
+}
+function debugStatus(t){const l=limits();setStatus(`${t} · move ${cam.lastMot|0}/${l.trig|0} · change ${cam.lastCnt|0}/${l.min|0}`,1)}
+function findTip(ch,W,H,minSize,L){
+  L=L||60;
   const keep=new Uint8Array(W*H);
   for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){
     const i=y*W+x;if(!ch[i])continue;
     const n=ch[i-1]+ch[i+1]+ch[i-W]+ch[i+W]+ch[i-W-1]+ch[i-W+1]+ch[i+W-1]+ch[i+W+1];
-    if(n>=3)keep[i]=1;
+    if(n>=2)keep[i]=1;
   }
-  const seen=new Uint8Array(W*H);let best=null;
+  // connected pieces of change
+  const seen=new Uint8Array(W*H),comps=[];
   for(let i=0;i<keep.length;i++){
     if(!keep[i]||seen[i])continue;
-    const comp=[],st=[i];seen[i]=1;
-    while(st.length){const c=st.pop();comp.push(c);const cx=c%W,cy=(c/W)|0;
+    const comp=[],st=[i];seen[i]=1;let sx=0,sy=0;
+    while(st.length){const c=st.pop();comp.push(c);const cx=c%W,cy=(c/W)|0;sx+=cx;sy+=cy;
       for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=cx+dx,ny=cy+dy;if(nx<0||ny<0||nx>=W||ny>=H)continue;const ni=ny*W+nx;if(keep[ni]&&!seen[ni]){seen[ni]=1;st.push(ni)}}}
-    if(!best||comp.length>best.length)best=comp;
+    if(comp.length>=3)comps.push({p:comp,x:sx/comp.length,y:sy/comp.length});
   }
-  if(!best||best.length<10)return null;
+  if(!comps.length)return null;
+  comps.sort((a,b)=>b.p.length-a.p.length);
+  // one dart = the biggest piece plus pieces lying within a dart's length of it (barrel, shaft, flight)
+  const main=comps[0],best=[];
+  for(const c of comps)if(Math.hypot(c.x-main.x,c.y-main.y)<1.2*L)best.push(...c.p);
+  if(best.length<Math.max(8,(minSize||10)*0.6))return null;
   let mx=0,my=0;const n=best.length;
   for(const c of best){mx+=c%W;my+=(c/W)|0}mx/=n;my/=n;
   let sxx=0,sxy=0,syy=0;
@@ -763,12 +791,14 @@ function findTip(ch,W,H){
   const a=0.5*Math.atan2(2*sxy,sxx-syy),ux=Math.cos(a),uy=Math.sin(a);
   const T=new Float32Array(n),P=new Float32Array(n);let tmin=1e9,tmax=-1e9;
   best.forEach((c,k)=>{const dx=c%W-mx,dy=((c/W)|0)-my;T[k]=dx*ux+dy*uy;P[k]=-dx*uy+dy*ux;if(T[k]<tmin)tmin=T[k];if(T[k]>tmax)tmax=T[k]});
-  const L=tmax-tmin;
-  if(L<6)return[mx,my];
-  const spread=lo=>{let s=0,q=0,c=0;for(let k=0;k<n;k++){const inEnd=lo?T[k]<tmin+0.3*L:T[k]>tmax-0.3*L;if(inEnd){s+=P[k];q+=P[k]*P[k];c++}}if(!c)return 0;const m=s/c;return Math.sqrt(Math.max(0,q/c-m*m))};
-  const lowTip=spread(true)<=spread(false);
+  const len=tmax-tmin;
+  if(len<5)return[mx,my];
+  // the flights carry most of the changed area: the tip is the lighter, narrower end
+  const end=lo=>{let s=0,q=0,c=0;for(let k=0;k<n;k++){const inEnd=lo?T[k]<tmin+0.35*len:T[k]>tmax-0.35*len;if(inEnd){s+=P[k];q+=P[k]*P[k];c++}}const m=c?s/c:0;return{c,w:c?Math.sqrt(Math.max(0,q/c-m*m)):0}};
+  const A=end(true),B=end(false);
+  const lowTip=(A.c*(A.w+1))<=(B.c*(B.w+1));
   let sx=0,sy=0,c=0;
-  for(let k=0;k<n;k++){if(lowTip?T[k]<=tmin+0.07*L:T[k]>=tmax-0.07*L){sx+=best[k]%W;sy+=(best[k]/W)|0;c++}}
+  for(let k=0;k<n;k++){if(lowTip?T[k]<=tmin+0.05*len:T[k]>=tmax-0.05*len){sx+=best[k]%W;sy+=(best[k]/W)|0;c++}}
   return c?[sx/c,sy/c]:[mx,my];
 }
 
@@ -798,6 +828,16 @@ function drawOverlay(){
     for(let i=0;i<20;i++){const t=(i*18-9)*Math.PI/180,[a1,b1]=P(R.obull*Math.sin(t),-R.obull*Math.cos(t)),[a2,b2]=P(R.dOut*Math.sin(t),-R.dOut*Math.cos(t));x.beginPath();x.moveTo(a1,b1);x.lineTo(a2,b2);x.stroke()}
     if(cam.calMode){x.font='700 15px "Barlow Condensed",sans-serif';x.textAlign='center';x.textBaseline='middle';
       SECT.forEach((n,i)=>{const t=i*18*Math.PI/180,[px,py]=P(192*Math.sin(t),-192*Math.cos(t));x.lineWidth=3;x.strokeStyle='#000';x.strokeText(n,px,py);x.fillStyle=n==20?'#ff4d57':'#f6d36b';x.fillText(n,px,py)})}
+    if(cam.debug&&cam.dbg&&!cam.calMode){
+      const{ch,tip}=cam.dbg,W=cam.W,H=cam.H;
+      if(ch.length===W*H){
+        if(!cam.dcv){cam.dcv=document.createElement('canvas')}
+        const dc=cam.dcv;dc.width=W;dc.height=H;const dx=dc.getContext('2d'),id=dx.createImageData(W,H);
+        for(let i=0;i<ch.length;i++)if(ch[i]){id.data[i*4]=255;id.data[i*4+1]=40;id.data[i*4+2]=60;id.data[i*4+3]=230}
+        dx.putImageData(id,0,0);x.imageSmoothingEnabled=false;x.drawImage(dc,0,0,w,h);
+        if(tip){x.strokeStyle='#00e5ff';x.lineWidth=3;x.beginPath();x.arc((tip[0]+.5)/W*w,(tip[1]+.5)/H*h,10,0,7);x.stroke()}
+      }
+    }
     if(!cam.calMode&&state.game){
       state.game.turn.d.forEach((d,i)=>{if(d.x==null)return;const[px,py]=P(d.x,d.y);x.fillStyle='#f6d36b';x.strokeStyle='#111';x.lineWidth=2;x.beginPath();x.arc(px,py,9,0,7);x.fill();x.stroke();x.fillStyle='#111';x.font='700 12px Barlow,sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText(i+1,px,py)});
     }
@@ -1013,6 +1053,7 @@ $('sheet').addEventListener('click',e=>{
   if(t.id=='sheet'||t.id=='shClose')return closeSheet();
   const b=t.closest('button');
   if(t.id=='shVoice'){state.setup.voice=t.checked;save();return}
+  if(t.id=='shDebug'){cam.debug=t.checked;cam.dbg=null;LS.set('dartcam.debug',cam.debug);if(!cam.debug)setStatus('Watching the board',1);drawOverlay();return}
   if(!b)return;
   if(b.parentNode.id=='shMode'){g.mode=b.dataset.v;state.setup.mode=g.mode;save();if(g.mode=='camera')startCamera(true);else stopCamera();renderSheet();render()}
   else if(b.parentNode.id=='shSens'){cam.th=+b.dataset.v;LS.set('dartcam.sens',cam.th);renderSheet()}
@@ -1084,7 +1125,7 @@ function start(d){
   state.setup={...DEF_SETUP,...(d&&d.setup||LS.get('dartcam.setup',{}))};
   state.game=(d&&'game' in d)?d.game:LS.get('dartcam.game',null);
   if(state.game&&!state.game.undo)state.game.undo=[];
-  cam.th=LS.get('dartcam.sens',24);
+  cam.th=LS.get('dartcam.sens',24);cam.debug=!!LS.get('dartcam.debug',false);
   if(location.hash=='#menu')history.replaceState(null,'','#play');
   route();
   if(window.claude&&claude.hot)claude.hot.snapshot(()=>({setup:state.setup,game:state.game,screen:state.screen}));

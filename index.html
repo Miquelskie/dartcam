@@ -487,7 +487,8 @@ function go(screen){
   $('appTitle').textContent=screen=='stats'?'Stats':'New game';
   $('tabPlay').setAttribute('aria-current',screen=='stats'?'false':'page');
   $('tabStats').setAttribute('aria-current',screen=='stats'?'page':'false');
-  if(screen=='game'&&state.game&&state.game.mode=='camera')startCamera();else stopCamera();
+  if(screen=='game'&&state.game&&state.game.mode=='camera')startCamera(cam.userTap);else stopCamera();
+  cam.userTap=false;
   if(screen=='game')wake(true);else wake(false);
   render();
   scrollTo(0,0);
@@ -630,14 +631,32 @@ function buildMask(){
 
 const camLive=()=>!!(cam.stream&&cam.stream.getVideoTracks().some(t=>t.readyState=='live'));
 const wantCam=()=>state.screen=='game'&&state.game&&state.game.mode=='camera'&&document.visibilityState=='visible';
-async function startCamera(){
-  if(cam.starting)return cam.starting;
-  if(camLive()){resumeLoop();return}
-  if(cam.stream)stopCamera();
-  return cam.starting=openCamera().finally(()=>{cam.starting=null});
+// camera permission state: granted | prompt | denied | unknown (browser can't say)
+async function camPerm(){
+  try{
+    const r=await navigator.permissions.query({name:'camera'});
+    if(!cam.permWatch){cam.permWatch=1;r.onchange=()=>{if(r.state=='granted'&&wantCam())startCamera(false)}}
+    return r.state;
+  }catch(e){return'unknown'}
 }
-async function openCamera(){
+function camButton(text,why){
+  const msg=$('camMsg');msg.hidden=false;
+  msg.innerHTML=`<div>${why?why+'<br><br>':''}<button class="go" id="camRetry">${text}</button><br><br><small>You can keep scoring with the Board view.</small></div>`;
+}
+// user=true when called from a tap: only then may the browser show its permission question
+async function startCamera(user){
+  if(cam.starting)return cam.starting;
+  if(camLive()){resumeLoop();$('camMsg').hidden=true;return}
+  if(cam.stream)stopCamera();
+  return cam.starting=openCamera(!!user).finally(()=>{cam.starting=null});
+}
+async function openCamera(user){
   const msg=$('camMsg');
+  if(!user){
+    const p=await camPerm();
+    if(p=='prompt'){setStatus('Camera off');camButton('Turn on camera','DartCam needs the camera to see your darts.');return}
+    if(p=='denied'){setStatus('Camera blocked');showCamError('NotAllowedError','denied');return}
+  }
   setStatus('Starting camera…');msg.hidden=true;
   try{
     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){const e=new Error('none');e.name=window.isSecureContext===false?'SecurityError':'NoApi';throw e}
@@ -646,7 +665,7 @@ async function openCamera(){
     catch(e){if(e.name=='NotAllowedError'||e.name=='SecurityError')throw e;st=await navigator.mediaDevices.getUserMedia({audio:false,video:true})}
     if(!wantCam()){st.getTracks().forEach(t=>t.stop());setStatus('Camera off');return}
     cam.stream=st;
-    st.getVideoTracks().forEach(t=>t.addEventListener('ended',()=>{if(cam.stream===st){stopCamera();if(wantCam())startCamera();else setStatus('Camera paused')}}));
+    st.getVideoTracks().forEach(t=>t.addEventListener('ended',()=>{if(cam.stream===st){stopCamera();if(wantCam())setTimeout(()=>{if(wantCam())startCamera(false)},500);else setStatus('Camera paused')}}));
     setupZoom(st.getVideoTracks()[0]);
     const v=$('vid');v.srcObject=st;
     await v.play().catch(()=>{});
@@ -662,16 +681,23 @@ async function openCamera(){
     resumeLoop();drawOverlay();
   }catch(e){
     stopCamera();
-    const n=e&&e.name;
+    const n=e&&e.name,p=await camPerm();
+    // "not allowed" while the permission isn't actually blocked: usually Chrome refusing a request
+    // made while the app wasn't in front yet. Just offer a button.
+    if((n=='NotAllowedError'||n=='SecurityError')&&p!='denied'&&window.isSecureContext!==false){setStatus('Camera off');camButton('Turn on camera');return}
+    showCamError(n,p);
+  }
+}
+function showCamError(n,p){
+    const msg=$('camMsg');
     const why=n=='SecurityError'&&window.isSecureContext===false?'The camera only works from a secure (https) address. Open DartCam from its https link.':
       n=='NotAllowedError'||n=='SecurityError'?'Camera permission is off for this site. In Chrome tap the icon left of the address bar, then <b>Permissions → Camera → Allow</b>. For the home-screen app: long-press the DartCam icon, <b>App info → Permissions → Camera</b>.':
       n=='NotReadableError'||n=='AbortError'?'The camera is busy. Close any other app using it (camera app, video call), then try again.':
       n=='NoApi'?'This browser can\'t use the camera here. Open DartCam in Chrome.':
       'No camera found.';
     msg.hidden=false;
-    msg.innerHTML=`<div>${why}<br><br><button class="go" id="camRetry">Try again</button><br><br><small>Error: ${esc(n||'unknown')}. You can keep scoring with the Board view.</small></div>`;
+    msg.innerHTML=`<div>${why}<br><br><button class="go" id="camRetry">Try again</button><br><br><small>Error: ${esc(n||'unknown')}, permission: ${esc(p||'unknown')}. You can keep scoring with the Board view.</small></div>`;
     setStatus('Camera unavailable');
-  }
 }
 function resumeLoop(){if(!cam.timer)cam.timer=setInterval(tick,110)}
 function stopCamera(){
@@ -958,11 +984,11 @@ async function wake(on){
   }catch(e){wl=null}
 }
 document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState=='visible'){if(state.screen=='game')wake(true);if(wantCam())startCamera()}
+  if(document.visibilityState=='visible'){if(state.screen=='game')wake(true);clearTimeout(cam.vt);cam.vt=setTimeout(()=>{if(wantCam())startCamera(false)},600)}
   else if(cam.stream){stopCamera();setStatus('Camera paused')}
 });
-addEventListener('pageshow',()=>{if(wantCam())startCamera()});
-$('camMsg').addEventListener('click',e=>{if(e.target.id=='camRetry')startCamera()});
+addEventListener('pageshow',()=>{clearTimeout(cam.vt);cam.vt=setTimeout(()=>{if(wantCam())startCamera(false)},600)});
+$('camMsg').addEventListener('click',e=>{if(e.target.id=='camRetry')startCamera(true)});
 
 /* ---------- events ---------- */
 $('heroBoard').innerHTML=boardSVG().replace('<g id="marks"></g>','');
@@ -988,7 +1014,7 @@ $('sheet').addEventListener('click',e=>{
   const b=t.closest('button');
   if(t.id=='shVoice'){state.setup.voice=t.checked;save();return}
   if(!b)return;
-  if(b.parentNode.id=='shMode'){g.mode=b.dataset.v;state.setup.mode=g.mode;save();if(g.mode=='camera')startCamera();else stopCamera();renderSheet();render()}
+  if(b.parentNode.id=='shMode'){g.mode=b.dataset.v;state.setup.mode=g.mode;save();if(g.mode=='camera')startCamera(true);else stopCamera();renderSheet();render()}
   else if(b.parentNode.id=='shSens'){cam.th=+b.dataset.v;LS.set('dartcam.sens',cam.th);renderSheet()}
   else if(b.id=='shCal'){closeSheet();cam.pts=[];beginCal()}
   else if(b.id=='shStats')location.replace('#stats');
@@ -1039,7 +1065,7 @@ $('addP').onclick=()=>{state.setup.players.push('Player '+(state.setup.players.l
 $('plist').addEventListener('input',e=>{const i=+e.target.id.slice(2);state.setup.players[i]=e.target.value;save()});
 $('plist').addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(!b)return;state.setup.players.splice(+b.dataset.rm,1);save();renderSetup()});
 $('voice').onchange=e=>{state.setup.voice=e.target.checked;save()};
-$('startBtn').onclick=startGame;
+$('startBtn').onclick=()=>{cam.userTap=true;startGame()};
 $('clearBtn').onclick=()=>{state.modal='clear';renderModal()};
 $('modal').addEventListener('click',e=>{
   const id=e.target.id;

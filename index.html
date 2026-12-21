@@ -131,8 +131,9 @@ body.ingame main{flex:1;min-height:0;width:100%;padding:calc(6px + env(safe-area
 .calbar .nudge span{flex:1.4;font-weight:600}
 .calbar .nudge button{font-size:20px;padding:0}
 #loupe{position:absolute;width:150px;height:150px;border-radius:50%;border:3px solid #f6d36b;box-shadow:0 6px 20px #000c;pointer-events:none;background:#000;z-index:3}
-body.calibrating .gtop,body.calibrating .gbot,body.calibrating #viewSeg{display:none}
-body.calibrating #game:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);grid-template-areas:"stage"}
+body.calibrating #scores,body.calibrating #turn,body.calibrating .gbot,body.calibrating #viewSeg{display:none}
+body.calibrating .gbar{margin-bottom:0}
+body.calibrating #game:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"top" "stage"}
 @media(orientation:landscape) and (max-height:600px){
   body.calibrating .stage{display:grid;grid-template-columns:minmax(0,1fr) 250px;grid-template-rows:auto minmax(0,1fr);grid-template-areas:"media row" "media bar"}
   body.calibrating #camRow{grid-area:row}body.calibrating #calBar{grid-area:bar;overflow:auto}body.calibrating .media{grid-area:media}
@@ -232,7 +233,8 @@ body.calibrating #game:not([hidden]){grid-template-columns:minmax(0,1fr);grid-te
         <p id="calTxt"></p>
         <div class="row zrow" id="zoomRow" hidden><label for="zoom">Zoom</label><input type="range" id="zoom" min="1" max="2" step="0.1" value="1"></div>
         <div class="row nudge" id="nudgeRow" hidden><span id="selTxt"></span><button data-d="l" aria-label="Move point left">←</button><button data-d="u" aria-label="Move point up">↑</button><button data-d="d" aria-label="Move point down">↓</button><button data-d="r" aria-label="Move point right">→</button></div>
-        <div class="row"><button id="calReset">Reset points</button><button class="go" id="calDone" disabled>Done</button></div>
+        <div class="row nudge" id="rotRow" hidden><span>20 not at the top?</span><button data-r="-1" aria-label="Turn numbering anticlockwise">↺</button><button data-r="1" aria-label="Turn numbering clockwise">↻</button></div>
+        <div class="row"><button id="calAuto">Auto-detect</button><button id="calReset">Clear</button><button class="go" id="calDone" disabled>Done</button></div>
       </div>
       <div class="media showcam" id="media">
         <div class="vwrap" id="vwrap">
@@ -761,13 +763,15 @@ function drawOverlay(){
   const c=$('ov');if(!c||!state.game||state.game.mode!=='camera')return;
   const w=c.clientWidth,h=c.clientHeight,dpr=devicePixelRatio||1;
   if(!w||!h)return;
-  if(c.width!==Math.round(w*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr)}
+  if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr)}
   const x=c.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);
   if(cam.hB2I){
     const P=(bx,by)=>{const[u,vv]=applyH(cam.hB2I,bx,by);return[u*w,vv*h]};
     x.lineWidth=cam.calMode?1.6:1;x.strokeStyle=cam.calMode?'rgba(246,211,107,.95)':'rgba(255,255,255,.45)';
     for(const r of[R.obull,R.tIn,R.tOut,R.dIn,R.dOut]){x.beginPath();for(let k=0;k<=72;k++){const t=k/72*2*Math.PI,[px,py]=P(r*Math.sin(t),-r*Math.cos(t));k?x.lineTo(px,py):x.moveTo(px,py)}x.stroke()}
     for(let i=0;i<20;i++){const t=(i*18-9)*Math.PI/180,[a1,b1]=P(R.obull*Math.sin(t),-R.obull*Math.cos(t)),[a2,b2]=P(R.dOut*Math.sin(t),-R.dOut*Math.cos(t));x.beginPath();x.moveTo(a1,b1);x.lineTo(a2,b2);x.stroke()}
+    if(cam.calMode){x.font='700 15px "Barlow Condensed",sans-serif';x.textAlign='center';x.textBaseline='middle';
+      SECT.forEach((n,i)=>{const t=i*18*Math.PI/180,[px,py]=P(192*Math.sin(t),-192*Math.cos(t));x.lineWidth=3;x.strokeStyle='#000';x.strokeText(n,px,py);x.fillStyle=n==20?'#ff4d57':'#f6d36b';x.fillText(n,px,py)})}
     if(!cam.calMode&&state.game){
       state.game.turn.d.forEach((d,i)=>{if(d.x==null)return;const[px,py]=P(d.x,d.y);x.fillStyle='#f6d36b';x.strokeStyle='#111';x.lineWidth=2;x.beginPath();x.arc(px,py,9,0,7);x.fill();x.stroke();x.fillStyle='#111';x.font='700 12px Barlow,sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText(i+1,px,py)});
     }
@@ -781,11 +785,14 @@ function beginCal(){
   document.body.classList.add('calibrating');
   if(state.game)renderGame();$('calBar').hidden=false;
   if(cam.pts.length>=4)cam.pts=cam.pts.slice(0,4);
+  cam.auto=null;
   updCal();
+  if(!cam.pts.length){clearTimeout(cam.at);cam.at=setTimeout(()=>{if(cam.calMode&&!cam.pts.length)autoCal(true)},1200)}
 }
 function updCal(){
   const n=cam.pts.length;
-  $('calTxt').innerHTML=n<4?(n==0&&!$('zoomRow').hidden?'Zoom in until the board fills most of the picture. Then ':'')+`<b>Point ${n+1} of 4:</b> the outer edge of the double ring at the <b>${CAL_NAMES[n]}</b>. Touch, slide until the cross in the magnifier sits on it, and let go.`:'Check that the yellow rings sit on the board\'s wires. Drag a point, or pick one and use the arrows, then press Done.';
+  $('calTxt').innerHTML=(n==0&&!$('zoomRow').hidden?'Zoom in until the board fills most of the picture, then press Auto-detect, or place the points by hand. ':'')+calStepText(n);
+  if(!cam.auto)$('rotRow').hidden=true;
   $('calDone').disabled=n<4;
   $('nudgeRow').hidden=cam.sel<0;
   if(cam.sel>=0)$('selTxt').textContent='Point '+(cam.sel+1);
@@ -798,6 +805,127 @@ function endCal(){
   LS.set('dartcam.cal',cam.pts);computeH();setStatus('Watching the board',1);
   if(state.game)renderGame();
 }
+/* ---------- automatic board detection ----------
+   1. mark red and green pixels (the board's doubles, trebles and bulls)
+   2. cast rays from the middle of those pixels and note where each coloured run ends
+   3. RANSAC-fit the largest ellipse most rays agree on: the outer edge of the double ring
+   4. read the red/green pattern around the double ring to find the segment centres
+   5. call the red segment nearest the top of the picture the 20 */
+function solveN(A,b){const n=b.length;for(let c=0;c<n;c++){let p=c;for(let r=c+1;r<n;r++)if(Math.abs(A[r][c])>Math.abs(A[p][c]))p=r;[A[c],A[p]]=[A[p],A[c]];[b[c],b[p]]=[b[p],b[c]];if(Math.abs(A[c][c])<1e-12)return null;for(let r=0;r<n;r++){if(r==c)continue;const f=A[r][c]/A[c][c];if(!f)continue;for(let k=c;k<n;k++)A[r][k]-=f*A[c][k];b[r]-=f*b[c]}}return b.map((v,i)=>v/A[i][i])}
+function fitEllipse(P,ox,oy){
+  // least squares A x²+Bxy+Cy²+Dx+Ey=1 around (ox,oy)
+  const N=[0,1,2,3,4].map(()=>[0,0,0,0,0]),r=[0,0,0,0,0];
+  for(const p of P){const x=p[0]-ox,y=p[1]-oy,v=[x*x,x*y,y*y,x,y];for(let i=0;i<5;i++){r[i]+=v[i];for(let j=0;j<5;j++)N[i][j]+=v[i]*v[j]}}
+  const q=solveN(N,r);if(!q)return null;
+  const[A,B,C,D,E]=q,det=4*A*C-B*B;if(det<=0)return null;
+  const x0=(B*E-2*C*D)/det,y0=(B*D-2*A*E)/det,k=1-(A*x0*x0+B*x0*y0+C*y0*y0+D*x0+E*y0);
+  if(k<=0)return null;
+  const m11=A/k,m12=B/2/k,m22=C/k,tr=m11+m22,dd=Math.sqrt((m11-m22)**2+4*m12*m12),l1=(tr+dd)/2,l2=(tr-dd)/2;
+  if(l2<=0)return null;
+  let e1=Math.abs(m12)>1e-12?[m12,l1-m11]:(m11>=m22?[1,0]:[0,1]);const n1=Math.hypot(...e1);e1=[e1[0]/n1,e1[1]/n1];
+  return{cx:x0+ox,cy:y0+oy,m11,m12,m22,a:1/Math.sqrt(l1),b:1/Math.sqrt(l2),e1,e2:[-e1[1],e1[0]]};
+}
+const ellR=(e,x,y)=>{const dx=x-e.cx,dy=y-e.cy;return Math.sqrt(e.m11*dx*dx+2*e.m12*dx*dy+e.m22*dy*dy)};
+const ellP=(e,t,s)=>[e.cx+s*(e.a*Math.cos(t)*e.e1[0]+e.b*Math.sin(t)*e.e2[0]),e.cy+s*(e.a*Math.cos(t)*e.e1[1]+e.b*Math.sin(t)*e.e2[1])];
+function detectBoard(src,sw,sh){
+  const W=480,H=Math.round(W*sh/sw),cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const x=cv.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,W,H);
+  const d=x.getImageData(0,0,W,H).data,L=new Uint8Array(W*H),xs=[],ys=[];
+  for(let i=0,j=0;i<W*H;i++,j+=4){const r=d[j],g=d[j+1],b=d[j+2];
+    if(r>55&&r>1.6*g&&r>1.35*b)L[i]=1;else if(g>45&&g>1.2*r&&g>1.02*b)L[i]=2;
+    if(L[i]){xs.push(i%W);ys.push((i/W)|0)}}
+  if(xs.length<300)return{err:'Couldn\'t see the red and green rings. Check the whole board is in view and well lit.'};
+  const med=a=>{const s=Float32Array.from(a).sort();return s[s.length>>1]};
+  const cx=med(xs),cy=med(ys),NR=180,rays=[];
+  for(let k=0;k<NR;k++){
+    const a=k/NR*2*Math.PI,ca=Math.cos(a),sa=Math.sin(a),list=[];let run=0,gap=0;
+    for(let r=1;;r++){const px=Math.round(cx+ca*r),py=Math.round(cy+sa*r);if(px<0||py<0||px>=W||py>=H)break;
+      if(L[py*W+px]){run++;gap=0}else if(run&&++gap>1){if(run>=2)list.push([cx+ca*(r-gap),cy+sa*(r-gap)]);run=0;gap=0}}
+    if(list.length)rays.push(list);
+  }
+  if(rays.length<NR*0.5)return{err:'Couldn\'t find the board\'s outline. Make sure the whole board is in the picture.'};
+  const inl=(e,tol)=>{const pts=[];for(const l of rays){let bp=null,be=tol;for(const p of l){const er=Math.abs(ellR(e,p[0],p[1])-1);if(er<be){be=er;bp=p}}if(bp)pts.push(bp)}return pts};
+  const found=[];
+  for(let it=0;it<1500;it++){
+    const pick=new Set();while(pick.size<5)pick.add((Math.random()*rays.length)|0);
+    const P=[...pick].map(k=>{const l=rays[k];return l[(Math.random()*l.length)|0]});
+    const e=fitEllipse(P,cx,cy);if(!e)continue;
+    if(e.b<0.06*W||e.a>0.75*Math.max(W,H)||e.a/e.b>3.5||e.cx<0||e.cy<0||e.cx>W||e.cy>H)continue;
+    found.push({e,n:inl(e,0.035).length});
+  }
+  if(!found.length)return{err:'Couldn\'t find the board\'s outline. Try better light or move the phone so the board is larger.'};
+  const mx=Math.max(...found.map(f=>f.n));
+  if(mx<rays.length*0.45)return{err:'The board outline was unclear. Try better light or zoom in.'};
+  const readRing=best=>{
+  // sample the double ring all the way round
+  const NS=720,lab=new Uint8Array(NS),ts=new Float32Array(NS);let nl=0;
+  for(let i=0;i<NS;i++){const t=i/NS*2*Math.PI;ts[i]=t;const v=[0,0,0];
+    for(const sc of[0.962,0.975,0.988]){const[px,py]=ellP(best,t,sc).map(Math.round);if(px>=0&&py>=0&&px<W&&py<H)v[L[py*W+px]]++}
+    lab[i]=v[1]>v[2]?(v[1]?1:0):(v[2]>v[1]?2:0);if(lab[i])nl++}
+  if(nl<NS*0.3)return{rerr:'Couldn\'t read the double ring. Zoom in or improve the light.'};
+  // a) read the 20 alternating red/green runs directly (handles strong perspective)
+  const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+  let cen=null;
+  {
+    const f=Array.from(lab);
+    for(let i=0;i<NS;i++)if(!f[i]){for(let k=1;k<=8;k++){const a=lab[(i-k+NS)%NS],b=lab[(i+k)%NS];if(a||b){f[i]=a||b;break}}}
+    let st=-1;for(let i=0;i<NS;i++)if(f[i]!==f[(i-1+NS)%NS]){st=i;break}
+    if(st>=0){
+      let runs=[];for(let k=0;k<NS;k++){const i=(st+k)%NS,l=f[i];const r=runs[runs.length-1];if(r&&r.l===l)r.n++;else runs.push({l,s:k,n:1})}
+      const tidy=()=>{runs=runs.filter(r=>r.l);const out=[];for(const r of runs){const p=out[out.length-1];if(p&&p.l===r.l){p.n=r.s+r.n-p.s}else out.push({...r})}
+        if(out.length>1&&out[0].l===out[out.length-1].l){const l=out.pop();out[0]={l:l.l,s:l.s,n:out[0].s+NS+out[0].n-l.s}}runs=out};
+      tidy();
+      for(let guard=0;guard<40&&runs.length>20;guard++){let mi=0;runs.forEach((r,i)=>{if(r.n<runs[mi].n)mi=i});if(runs[mi].n>NS/40)break;runs.splice(mi,1);tidy()}
+      if(runs.length===20&&runs.every((r,i)=>r.l!==runs[(i+1)%20].l)){
+        if(runs[0].l!==1)runs.push(runs.shift());
+        cen=runs.map(r=>((st+r.s+r.n/2)%NS)/NS*2*Math.PI);
+      }
+    }
+  }
+  // b) fallback: evenly spaced segments
+  if(!cen){
+    const D=2*Math.PI/20;let bphi=0,bs=-1e9;
+    for(let k=0;k<240;k++){const phi=k/240*2*D;let sc=0;
+      for(let i=0;i<NS;i++)if(lab[i]){const j=Math.floor((((ts[i]-phi)%(2*Math.PI))+2*Math.PI)%(2*Math.PI)/D);sc+=((j%2==0)?1:2)==lab[i]?1:-1}
+      if(sc>bs){bs=sc;bphi=phi}}
+    if(bs<nl*0.4)return{rerr:'Couldn\'t make out the segments. Zoom in or improve the light.'};
+    cen=[];
+    for(let j=0;j<20;j++){const g=bphi+(j+0.5)*D,want=j%2==0?1:2;let sum=0,n=0;
+      for(let i=0;i<NS;i++)if(lab[i]==want){const df=wrap(ts[i]-g);if(Math.abs(df)<0.75*D){sum+=df;n++}}
+      cen.push(n>3?g+sum/n:g)}
+  }
+    return{cen};
+  };
+  // try outlines from largest to smallest; keep the first whose double ring reads as 20 segments
+  const cands=found.filter(f=>f.n>=0.6*mx).sort((p,q)=>q.e.a*q.e.b-p.e.a*p.e.b);
+  let best=null,cen=null,lastErr='Couldn\'t find the board\'s outline.',tried=[];
+  for(const c of cands){
+    let e=c.e;
+    for(const tol of[0.05,0.03,0.02]){const pts=inl(e,tol);if(pts.length<10)break;const e2=fitEllipse(pts,e.cx,e.cy);if(!e2)break;e=e2}
+    const tl=Math.max(2,0.03*e.a);
+    if(tried.some(t=>Math.abs(t.cx-e.cx)<tl&&Math.abs(t.cy-e.cy)<tl&&Math.abs(t.a-e.a)<tl&&Math.abs(t.b-e.b)<tl))continue;
+    tried.push(e);if(tried.length>30)break;
+    const r=readRing(e);
+    if(r.cen){best=e;cen=r.cen;break}
+    lastErr=r.rerr;
+  }
+  if(!best)return{err:lastErr};
+  const p0=ellP(best,0,1),p1=ellP(best,0.01,1),dir=((p0[0]-best.cx)*(p1[1]-best.cy)-(p0[1]-best.cy)*(p1[0]-best.cx))>0?1:-1;
+  let j20=0,up=-2;
+  for(let j=0;j<20;j+=2){const[px,py]=ellP(best,cen[j],1),u=-(py-best.cy)/Math.hypot(px-best.cx,py-best.cy);if(u>up){up=u;j20=j}}
+  const ptsFor=j0=>[0,5,10,15].map(idx=>{const j=(((j0+dir*idx)%20)+20)%20,[px,py]=ellP(best,cen[j],1);return[px/W,py/H]});
+  return{pts:ptsFor(j20),ptsFor,j20};
+}
+function autoCal(silent){
+  const v=$('vid');if(!cam.calMode||!v.videoWidth)return;
+  let r;try{r=detectBoard(v,v.videoWidth,v.videoHeight)}catch(e){r={err:'Detection failed ('+e.message+').'}}
+  if(r.err){cam.auto=null;$('rotRow').hidden=true;if(!silent||!cam.pts.length){$('calTxt').innerHTML=esc(r.err)+' You can also place the 4 points by hand: '+calStepText(cam.pts.length)}return false}
+  cam.auto=r;cam.pts=r.pts;cam.sel=-1;computeH();updCal();
+  $('calTxt').innerHTML='<b>Found the board.</b> Check that the yellow rings sit on the wires and the red <b>20</b> is at the 20. Drag a point to adjust, then press Done.';
+  $('rotRow').hidden=false;
+  return true;
+}
+function calStepText(n){return n<4?`<b>Point ${n+1} of 4:</b> the outer edge of the double ring at the <b>${CAL_NAMES[n]}</b>. Touch, slide until the cross in the magnifier sits on it, and let go.`:'Check that the yellow rings sit on the board\'s wires. Drag a point, or pick one and use the arrows, then press Done.'}
 function drawLoupe(u,v){
   const L=$('loupe'),vd=$('vid'),o=$('ov'),W=o.clientWidth,H=o.clientHeight;if(!vd.videoWidth||!W)return;
   const D=150,Z=4,lx=Math.min(Math.max(u*W-D/2,0),W-D);let ly=v*H-D-50;if(ly<0)ly=Math.min(v*H+50,H-D);
@@ -866,7 +994,9 @@ $('sheet').addEventListener('click',e=>{
   else if(b.id=='shStats')location.replace('#stats');
   else if(b.id=='shEnd'){closeSheet();state.modal='end';renderModal()}
 });
-$('calReset').onclick=()=>{cam.pts=[];cam.sel=-1;cam.hB2I=null;updCal()};
+$('calReset').onclick=()=>{cam.pts=[];cam.sel=-1;cam.hB2I=null;cam.auto=null;updCal()};
+$('calAuto').onclick=()=>autoCal(false);
+$('rotRow').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!cam.auto)return;cam.auto.j20=(((cam.auto.j20+2*b.dataset.r)%20)+20)%20;cam.pts=cam.auto.ptsFor(cam.auto.j20);computeH();drawOverlay()});
 $('calDone').onclick=endCal;
 const ov=$('ov');
 const clamp01=([u,v])=>[Math.min(Math.max(u,0),1),Math.min(Math.max(v,0),1)];
@@ -897,7 +1027,7 @@ $('zoom').addEventListener('input',e=>{
   const t=cam.stream&&cam.stream.getVideoTracks()[0];if(!t)return;
   t.applyConstraints({advanced:[{zoom:+e.target.value}]}).catch(()=>{});
   LS.set('dartcam.zoom',+e.target.value);
-  if(cam.pts.length){cam.pts=[];cam.sel=-1;cam.hB2I=null;updCal()}
+  if(cam.pts.length){cam.pts=[];cam.sel=-1;cam.hB2I=null;cam.auto=null;updCal()}
 });
 addEventListener('resize',fitMedia);
 $('viewSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!state.game)return;state.view=b.dataset.v;if(state.view=='cam')state.game.edit=-1;renderGame()});
@@ -933,7 +1063,7 @@ function start(d){
   route();
   if(window.claude&&claude.hot)claude.hot.snapshot(()=>({setup:state.setup,game:state.game,screen:state.screen}));
 }
-window.DartCam={state,throwDart,scoreAt,checkout,findTip,nextBtn,undo};
+window.DartCam={state,cam,detectBoard,throwDart,scoreAt,checkout,findTip,nextBtn,undo};
 const hot=window.claude&&window.claude.hot;
 hot&&hot.ready?hot.ready(start):start(hot&&hot.data||null);
 }

@@ -692,7 +692,7 @@ async function openCamera(user){
     try{st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}})}
     catch(e){if(e.name=='NotAllowedError'||e.name=='SecurityError')throw e;st=await navigator.mediaDevices.getUserMedia({audio:false,video:true})}
     if(!wantCam()){st.getTracks().forEach(t=>t.stop());setStatus('Camera off');return}
-    cam.stream=st;cam.declined=false;cam.stoppedHidden=false;
+    cam.stream=st;cam.declined=false;cam.stoppedHidden=false;cam.busyTries=0;
     st.getVideoTracks().forEach(t=>t.addEventListener('ended',()=>{if(cam.stream===st){stopCamera();if(wantCam())setTimeout(()=>{if(wantCam())startCamera(false)},500);else setStatus('Camera paused')}}));
     setupZoom(st.getVideoTracks()[0]);
     const v=$('vid');v.srcObject=st;
@@ -710,9 +710,13 @@ async function openCamera(user){
   }catch(e){
     stopCamera();
     const n=e&&e.name,p=await camPerm();
+    if(user&&n=='NotAllowedError')cam.refused=true;
     // "not allowed" while the permission isn't actually blocked: usually Chrome refusing a request
     // made while the app wasn't in front yet. Just offer a button.
     if((n=='NotAllowedError'||n=='SecurityError')&&p!='denied'&&window.isSecureContext!==false){cam.declined=!user;setStatus('Camera off');camButton('Turn on camera');return}
+    // Android can report the camera busy for a moment (e.g. the previous page is still letting go of it): retry by itself
+    if((n=='NotReadableError'||n=='AbortError')&&(cam.busyTries=(cam.busyTries||0)+1)<=5){
+      setStatus('Starting camera…');setTimeout(()=>{if(wantCam()&&!camLive())startCamera(user)},600*cam.busyTries);return}
     showCamError(n,p);
   }
 }
@@ -1139,6 +1143,10 @@ async function wake(on){
 setInterval(()=>{if(state.screen=='game'&&!wl)wake(true)},5000);
 addEventListener('pointerdown',()=>{if(state.screen=='game'&&!wl)wake(true)},true);
 addEventListener('focus',()=>{if(state.screen=='game')wake(true);if(wantCam()&&!camLive())startCamera(false)});
+// right after (re)loading Chrome may not report the page as focused yet: check again for a few seconds
+{let n=0;const t=setInterval(()=>{if(++n>20)return clearInterval(t);if(document.hasFocus()&&wantCam()&&!camLive()&&!cam.starting&&!cam.declined){clearInterval(t);startCamera(false)}},500)}
+// any touch counts as a tap on "Turn on camera" while the camera is off
+addEventListener('pointerdown',e=>{if(wantCam()&&!camLive()&&!cam.starting&&!cam.refused&&!e.target.closest('#sheet,.modal,#camRetry,#camBtn'))startCamera(true)},true);
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState=='visible'){if(state.screen=='game')wake(true);clearTimeout(cam.vt);cam.vt=setTimeout(()=>{if(wantCam())startCamera(false)},600)}
   else if(cam.stream){stopCamera();cam.stoppedHidden=true;setStatus('Camera paused')}
@@ -1247,7 +1255,7 @@ async function checkUpdate(){
 }
 checkUpdate();setInterval(checkUpdate,120000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible')checkUpdate()});
-$('updBtn').onclick=()=>{save();location.reload()};
+$('updBtn').onclick=()=>{save();stopCamera();setTimeout(()=>location.reload(),400)};
 
 /* ---------- boot ---------- */
 function start(d){

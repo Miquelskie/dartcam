@@ -899,8 +899,8 @@ function findTip(ch,W,H,minSize,L,foot){
   ord.sort((p,q)=>p-q);
   const gap=Math.max(3,0.3*L);let reach=ord.length?ord[0]:0;
   for(let k=1;k<ord.length;k++){if(ord[k]-ord[k-1]>gap)break;reach=ord[k]}
-  // only the flight showing (dark barrel on a dark segment): the tip lies about half a dart further on
-  const ext=ord.length&&reach-ord[0]<0.5*L?ord[0]+0.5*L:reach;
+  // only the flight showing (dark barrel on a dark segment): the tip lies about 0.6 of a dart further on (measured on real throws)
+  const ext=ord.length&&reach-ord[0]<0.6*L?ord[0]+0.6*L:reach;
   const tEnd=lowTip?-ext:ext;
   let sx=0,sy=0,c=0,sp=0;
   for(let k=0;k<n;k++){if(Math.abs(T[k]-(lowTip?-reach:reach))<=Math.max(1.5,0.04*len)&&Math.abs(P[k])<0.2*L){sp+=P[k];c++}}

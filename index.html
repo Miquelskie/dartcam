@@ -638,6 +638,8 @@ function camFoot(){
   const cand=[-(h1[0]*h2[0]+h1[1]*h2[1])/(h1[2]*h2[2]),-(h1[0]**2+h1[1]**2-h2[0]**2-h2[1]**2)/(h1[2]**2-h2[2]**2)]
     .filter(q=>isFinite(q)&&q>0).map(Math.sqrt).filter(f=>f>0.3*mx&&f<6*mx);
   const f=cand.length?cand.reduce((a,b)=>a+b)/cand.length:0.8*mx;
+  // nearly straight-on views give no reliable position: then don't guess
+  if(cand.length<2||Math.abs(cand[0]-cand[1])>0.15*Math.max(...cand))return null;
   const k=v=>[v[0]/f,v[1]/f,v[2]],k1=k(h1),k2=k(h2),k3=k(h3);
   const l=2/(Math.hypot(...k1)+Math.hypot(...k2)),r1=k1.map(q=>q*l),r2=k2.map(q=>q*l),t=k3.map(q=>q*l);
   const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
@@ -743,49 +745,80 @@ function grab(){
 }
 // sizes in processing pixels, from the calibration: a dart is roughly 110 mm long
 const dartLen=()=>110*(cam.ppm||1);
-const limits=()=>{const L=dartLen();return{trig:Math.max(8,0.12*L),min:Math.max(10,0.22*L),big:cam.maskN*0.15}};
+// sizes measured on a real throw from 2.3 m: a landed dart changes 0.015–0.1·L² pixels, a still board ~0.003·L²
+const limits=()=>{const L=dartLen();return{trig:Math.max(8,0.008*L*L),min:Math.max(14,0.012*L*L),big:cam.maskN*0.15,maxArea:Math.min(cam.maskN*0.06,0.9*L*L),maxLen:2.4*L}};
 const cdiff=(a,b,i)=>{const j=i*3;return Math.max(Math.abs(a[j]-b[j]),Math.abs(a[j+1]-b[j+1]),Math.abs(a[j+2]-b[j+2]))};
 // average colour shift between two frames (auto-exposure, light flicker), measured over the board
-function shift(a,b){const m=cam.mask,o=[0,0,0];let n=0;for(let i=0;i<m.length;i+=7)if(m[i]){const j=i*3;o[0]+=a[j]-b[j];o[1]+=a[j+1]-b[j+1];o[2]+=a[j+2]-b[j+2];n++}return n?o.map(v=>v/n):o}
-// pixels that changed by more than th once the overall shift is removed, keeping only those with changed neighbours (drops sensor noise)
-function changed(a,b,th){
-  const{W,H,mask:m}=cam,o=shift(a,b),raw=new Uint8Array(W*H),out=new Uint8Array(W*H);let n=0;
-  for(let i=0;i<raw.length;i++)if(m[i]){const j=i*3;if(Math.max(Math.abs(a[j]-b[j]-o[0]),Math.abs(a[j+1]-b[j+1]-o[1]),Math.abs(a[j+2]-b[j+2]-o[2]))>th)raw[i]=1}
+// brightness and contrast change per colour: a ≈ gain·b + offset (b read d pixels further on, see align)
+function shift(a,b,d){const m=cam.mask,sa=[0,0,0],sb=[0,0,0],sbb=[0,0,0],sab=[0,0,0],N=m.length;let n=0;d=d||0;
+  for(let i=0;i<N;i+=7)if(m[i]&&i+d>=0&&i+d<N){const j=i*3,q=(i+d)*3;for(let c=0;c<3;c++){const x=b[q+c],y=a[j+c];sa[c]+=y;sb[c]+=x;sbb[c]+=x*x;sab[c]+=x*y}n++}
+  const g=[1,1,1],o=[0,0,0];if(!n)return{g,o};
+  for(let c=0;c<3;c++){const mb=sb[c]/n,ma=sa[c]/n,vb=sbb[c]/n-mb*mb,cv=sab[c]/n-ma*mb;
+    g[c]=vb>25?Math.min(1.4,Math.max(0.7,cv/vb)):1;o[c]=ma-g[c]*mb}
+  return{g,o}}
+// the phone's stabiliser can slide the picture a pixel or two: find the offset that lines b up with a
+function align(a,b){
+  const{W,H,mask:m}=cam;let best=0,bs=Infinity;
+  for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){const d=dy*W+dx;let sd=0;
+    for(let y=3;y<H-3;y+=3)for(let x=3+(y%2);x<W-3;x+=3){const i=y*W+x;if(!m[i])continue;sd+=Math.abs(a[i*3+1]-b[(i+d)*3+1])}
+    if(sd<bs){bs=sd;best=d}}
+  return best}
+// pixels that changed by more than th, after removing brightness/contrast changes and allowing a 1-pixel wobble
+// (a pixel only counts if no neighbour in the old picture matches it); lone pixels are dropped as noise
+function changed(a,b,th,d){
+  const{W,H,mask:m}=cam;d=d||0;const{g:k,o}=shift(a,b,d),raw=new Uint8Array(W*H),out=new Uint8Array(W*H);let n=0;
+  const df=(j,q)=>Math.max(Math.abs(a[j]-k[0]*b[q]-o[0]),Math.abs(a[j+1]-k[1]*b[q+1]-o[1]),Math.abs(a[j+2]-k[2]*b[q+2]-o[2]));
+  for(let y=2;y<H-2;y++)for(let x=2;x<W-2;x++){const i=y*W+x;if(!m[i])continue;const j=i*3,c=i+d;if(c<W+1||c>=W*H-W-1)continue;
+    if(df(j,c*3)<=th)continue;
+    let hit=false;for(let ey=-1;ey<=1&&!hit;ey++)for(let ex=-1;ex<=1;ex++){if(df(j,(c+ey*W+ex)*3)<=th){hit=true;break}}
+    if(!hit)raw[i]=1}
   for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;if(!raw[i])continue;
     if(raw[i-1]+raw[i+1]+raw[i-W]+raw[i+W]+raw[i-W-1]+raw[i-W+1]+raw[i+W-1]+raw[i+W+1]>=2){out[i]=1;n++}}
   return{ch:out,n};
 }
-function tick(){
+function tick(feed){
   const v=$('vid');
-  if(!cam.stream||!v.videoWidth||cam.calMode||!cam.hI2B||!cam.mask||!state.game||state.game.mode!=='camera'||state.game.over||state.modal||state.screen!=='game')return;
-  const g=grab();
-  if(!cam.prev||cam.prev.length!==g.length){cam.prev=g;cam.ref=g;cam.noise=0;cam.fc=0;return}
+  if(cam.feedOnly&&!feed)return;
+  if(!feed&&(!cam.stream||!v.videoWidth||cam.calMode||!cam.hI2B||!cam.mask||!state.game||state.game.mode!=='camera'||state.game.over||state.modal||state.screen!=='game'))return;
+  const g=feed||grab();
+  if(!cam.prev||cam.prev.length!==g.length){cam.prev=g;cam.ref=g;cam.empty=g;cam.noise=0;cam.fc=0;return}
   const lim=limits(),mot=changed(g,cam.prev,cam.th).n;
-  cam.prev=g;cam.lastMot=mot;cam.fc=(cam.fc||0)+1;
+  cam.prev=g;cam.lastMot=mot;if(cam.mtrace)cam.mtrace.push(mot);cam.fc=(cam.fc||0)+1;
   // learn the camera's normal flicker so it isn't mistaken for movement
   const trig=Math.max(lim.trig,(cam.noise||0)*2.5+4);cam.lastTrig=trig;
-  if(mot<=trig)cam.noise=(cam.noise||0)*0.9+mot*0.1;
-  if(mot>trig&&mot<lim.big*3){cam.moving=true;cam.stable=0;if(cam.debug)debugStatus('Movement');if(cam.fc%18)return}
-  else if(mot>trig){cam.moving=true;cam.stable=0;return}
-  else cam.stable++;
-  // look once things have been still for ~0.45 s after movement, and every ~2 s anyway
-  if((cam.stable===4&&cam.moving)||cam.fc%18===0){cam.moving=false;evaluate(g)}
+  if(mot<=trig){cam.noise=(cam.noise||0)*0.9+mot*0.1;cam.movingFor=0}
+  if(mot>trig){cam.moving=true;cam.stable=0;
+    // endless small "movement" is flicker, not a person: slowly learn it as noise
+    cam.movingFor=(cam.movingFor||0)+1;if(cam.movingFor>45&&mot<lim.big)cam.noise=cam.noise*0.95+mot*0.05;
+    if(cam.debug)debugStatus('Movement');return}
+  cam.stable++;
+  // darts are judged once things have been still for ~0.45 s after movement,
+  // and the still board is checked every ~1 s too (a change must still be there a second later)
+  if(cam.stable===4&&cam.moving){cam.moving=false;evaluate(g,true)}
+  else if(!cam.moving&&cam.stable>=4&&cam.fc%9===0)evaluate(g,false);
   else if(cam.debug&&cam.stable%3===0)debugDraw(null);
 }
-function evaluate(g){
-  const{W,H,ref}=cam,th=cam.th+6,lim=limits(),{ch,n:cnt}=changed(g,ref,th);
-  const G=state.game;
-  cam.lastCnt=cnt;
-  if(cnt<lim.min){cam.ref=g;if(cam.debug){debugDraw(ch);debugStatus('No dart')}return}
+function evaluate(g,fromMotion){
+  const{W,H,ref}=cam,th=cam.th+6,lim=limits(),{ch,n:cnt}=changed(g,ref,th,align(g,ref));
+  const G=state.game,pend=cam.pend;cam.pend=0;
+  cam.lastCnt=cnt;if(cam.trace)cam.trace.push([cam.fc,fromMotion?1:0,cnt]);
+  // the board looks like it did before this turn's first dart: the darts were pulled
+  const isEmpty=()=>{const tm=cam.turnMask;if(!cam.empty||cam.empty.length!==g.length||!tm)return false;
+    const e=changed(g,cam.empty,th,align(g,cam.empty)).ch;let a=0,b=0;for(let i=0;i<tm.length;i++)if(tm[i]){a++;if(e[i])b++}
+    if(cam.trace)cam.trace.push(['E',b,a]);return a>0&&b<0.25*a};
+  const pulled=()=>{cam.ref=g;cam.empty=g;cam.befores=[];cam.turnMask=null;pushUndo();advance();save();render();setStatus('Darts pulled: next player',1)};
+  if(cnt<lim.min){cam.ref=g;if(!G.turn.d.length||!cam.empty)cam.empty=g;if(cam.debug){debugDraw(ch);debugStatus('No dart')}return}
   if(cnt>lim.big){
     // someone is in front of the board: wait for them to step away before judging
     const now=performance.now();cam.bigSince=cam.bigSince||now;if(cam.debug)debugDraw(ch);
     if(now-cam.bigSince<6000){setStatus('Waiting for a clear view of the board…',1);return}
-    cam.bigSince=0;cam.ref=g;
-    if(G.await){pushUndo();advance();save();render();setStatus('Darts pulled: next player',1)}else setStatus('Board view changed: watching again',1);
+    cam.bigSince=0;
+    if(G.turn.d.length&&isEmpty())pulled();else{cam.ref=g;if(!G.turn.d.length)cam.empty=g;setStatus('Board view changed: watching again',1)}
     return}
   cam.bigSince=0;
-  if(G.await){cam.ref=g;pushUndo();advance();save();render();setStatus('Darts pulled: next player',1);return}
+  if(G.turn.d.length&&isEmpty()){pulled();return}
+  // a change found without movement first must last: flicker and passing shadows don't
+  if(!fromMotion&&!pend){cam.pend=cnt;if(cam.debug){debugDraw(ch);debugStatus('Checking a change')}return}
   // a dart falling out makes the picture go back to how it was before that dart: don't count it
   if(!G.turn.d.length)cam.befores=[];
   for(const bf of cam.befores||[]){let sd=0,n=0;for(let i=0;i<ch.length;i++)if(ch[i]){sd+=cdiff(g,bf,i);n++}
@@ -793,9 +826,16 @@ function evaluate(g){
   const tip=findTip(ch,W,H,lim.min,dartLen(),cam.foot);
   if(cam.debug)debugDraw(ch,tip);
   if(!tip){cam.ref=g;if(cam.debug)debugStatus('Change too scattered for a dart');return}
+  if(tip.area>lim.maxArea||tip.len>lim.maxLen){cam.ref=g;if(cam.debug)debugStatus('Change too big for a dart');return}
   (cam.befores=cam.befores||[]).push(ref);if(cam.befores.length>3)cam.befores.shift();
+  if(!G.turn.d.length||G.await){cam.empty=ref;cam.turnMask=null}
+  // remember where this turn's darts are, to see when they are pulled out
+  if(!cam.turnMask||cam.turnMask.length!==ch.length)cam.turnMask=new Uint8Array(ch.length);for(let i=0;i<ch.length;i++)if(ch[i])cam.turnMask[i]=1;
   cam.ref=g;
-  const[bx,by]=applyH(cam.hI2B,(tip[0]+.5)/W,(tip[1]+.5)/H);
+  let[bx,by]=applyH(cam.hI2B,(tip[0]+.5)/W,(tip[1]+.5)/H);
+  cam.lastTip={bx,by,area:tip.area,len:tip.len,cnt};
+  // a "tip" off the board is something else moving (a hand, the cabinet door): use Miss for real misses
+  if(Math.hypot(bx,by)>185){cam.befores.pop();if(cam.debug)debugStatus('Change outside the board, ignored');return}
   throwDart(scoreAt(bx,by),true);
 }
 // detection view: changed pixels in red over the camera picture, plus the numbers
@@ -835,21 +875,37 @@ function findTip(ch,W,H,minSize,L,foot){
   const T=new Float32Array(n),P=new Float32Array(n);let tmin=1e9,tmax=-1e9;
   best.forEach((c,k)=>{const dx=c%W-mx,dy=((c/W)|0)-my;T[k]=dx*ux+dy*uy;P[k]=-dx*uy+dy*ux;if(T[k]<tmin)tmin=T[k];if(T[k]>tmax)tmax=T[k]});
   const len=tmax-tmin;
-  if(len<5)return[mx,my];
+  const out=(p)=>{p.area=n;p.len=len;return p};
+  if(len<5)return out([mx,my]);
   // the flights carry most of the changed area: the tip is the lighter, narrower end
   const end=lo=>{let s=0,q=0,c=0;for(let k=0;k<n;k++){const inEnd=lo?T[k]<tmin+0.35*len:T[k]>tmax-0.35*len;if(inEnd){s+=P[k];q+=P[k]*P[k];c++}}const m=c?s/c:0;return{c,w:c?Math.sqrt(Math.max(0,q/c-m*m)):0}};
   const A=end(true),B=end(false);
-  let lowTip=(A.c*(A.w+1))<=(B.c*(B.w+1));
-  // with the camera's position known, the tip is the end nearer the camera's foot on the board:
-  // parts sticking out of the board appear pushed away from it
-  if(foot&&cam.hI2B){
-    const toB=(t)=>{const x=mx+ux*t,y=my+uy*t;return applyH(cam.hI2B,(x+.5)/W,(y+.5)/H)};
-    const pa=toB(tmin),pb=toB(tmax),da=Math.hypot(pa[0]-foot.x,pa[1]-foot.y),db=Math.hypot(pb[0]-foot.x,pb[1]-foot.y);
-    if(Math.abs(da-db)>4)lowTip=da<db;
+  const heavyLow=(A.c*(A.w+1))>(B.c*(B.w+1));   // the flights are at the low-T end
+  let lowTip=!heavyLow;
+  const toB=(t)=>{const x=mx+ux*t,y=my+uy*t;return applyH(cam.hI2B,(x+.5)/W,(y+.5)/H)};
+  if(cam.hI2B){
+    const pa=toB(tmin),pb=toB(tmax),dl=Math.hypot(pb[0]-pa[0],pb[1]-pa[1])||1;
+    if(foot){
+      // camera position known: parts sticking out of the board appear pushed away from the camera's foot
+      const da=Math.hypot(pa[0]-foot.x,pa[1]-foot.y),db=Math.hypot(pb[0]-foot.x,pb[1]-foot.y);
+      if(Math.abs(da-db)>4)lowTip=da<db;
+    }else if(Math.abs(pb[1]-pa[1])/dl>0.25){
+      // camera below the board and darts tilting flight-up: the flights always show above the tip
+      lowTip=pa[1]>pb[1];
+    }
   }
-  let sx=0,sy=0,c=0;
-  for(let k=0;k<n;k++){if(lowTip?T[k]<=tmin+0.05*len:T[k]>=tmax-0.05*len){sx+=best[k]%W;sy+=(best[k]/W)|0;c++}}
-  return c?[sx/c,sy/c]:[mx,my];
+  // follow the dart's body from the flight towards the tip; stop at a gap (shadows and stray specks lie beyond)
+  const ord=[];for(let k=0;k<n;k++)if(Math.abs(P[k])<0.12*L)ord.push(lowTip?-T[k]:T[k]);
+  ord.sort((p,q)=>p-q);
+  const gap=Math.max(3,0.3*L);let reach=ord.length?ord[0]:0;
+  for(let k=1;k<ord.length;k++){if(ord[k]-ord[k-1]>gap)break;reach=ord[k]}
+  // only the flight showing (dark barrel on a dark segment): the tip lies about half a dart further on
+  const ext=ord.length&&reach-ord[0]<0.5*L?ord[0]+0.5*L:reach;
+  const tEnd=lowTip?-ext:ext;
+  let sx=0,sy=0,c=0,sp=0;
+  for(let k=0;k<n;k++){if(Math.abs(T[k]-(lowTip?-reach:reach))<=Math.max(1.5,0.04*len)&&Math.abs(P[k])<0.2*L){sp+=P[k];c++}}
+  const pm=c?sp/c:0;
+  return out([mx+ux*tEnd-uy*pm,my+uy*tEnd+ux*pm]);
 }
 
 /* fit camera and board into the space left on screen */
@@ -1203,7 +1259,7 @@ function start(d){
   route();
   if(window.claude&&claude.hot)claude.hot.snapshot(()=>({setup:state.setup,game:state.game,screen:state.screen}));
 }
-window.DartCam={state,cam,detectBoard,throwDart,scoreAt,checkout,findTip,nextBtn,undo};
+window.DartCam={state,cam,detectBoard,throwDart,scoreAt,checkout,findTip,nextBtn,undo,tick};
 const hot=window.claude&&window.claude.hot;
 hot&&hot.ready?hot.ready(start):start(hot&&hot.data||null);
 }

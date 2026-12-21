@@ -723,23 +723,35 @@ function grab(){
 const dartLen=()=>110*(cam.ppm||1);
 const limits=()=>{const L=dartLen();return{trig:Math.max(8,0.12*L),min:Math.max(10,0.22*L),big:cam.maskN*0.15}};
 const cdiff=(a,b,i)=>{const j=i*3;return Math.max(Math.abs(a[j]-b[j]),Math.abs(a[j+1]-b[j+1]),Math.abs(a[j+2]-b[j+2]))};
+// average colour shift between two frames (auto-exposure, light flicker), measured over the board
+function shift(a,b){const m=cam.mask,o=[0,0,0];let n=0;for(let i=0;i<m.length;i+=7)if(m[i]){const j=i*3;o[0]+=a[j]-b[j];o[1]+=a[j+1]-b[j+1];o[2]+=a[j+2]-b[j+2];n++}return n?o.map(v=>v/n):o}
+// pixels that changed by more than th once the overall shift is removed, keeping only those with changed neighbours (drops sensor noise)
+function changed(a,b,th){
+  const{W,H,mask:m}=cam,o=shift(a,b),raw=new Uint8Array(W*H),out=new Uint8Array(W*H);let n=0;
+  for(let i=0;i<raw.length;i++)if(m[i]){const j=i*3;if(Math.max(Math.abs(a[j]-b[j]-o[0]),Math.abs(a[j+1]-b[j+1]-o[1]),Math.abs(a[j+2]-b[j+2]-o[2]))>th)raw[i]=1}
+  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;if(!raw[i])continue;
+    if(raw[i-1]+raw[i+1]+raw[i-W]+raw[i+W]+raw[i-W-1]+raw[i-W+1]+raw[i+W-1]+raw[i+W+1]>=2){out[i]=1;n++}}
+  return{ch:out,n};
+}
 function tick(){
   const v=$('vid');
   if(!cam.stream||!v.videoWidth||cam.calMode||!cam.hI2B||!cam.mask||!state.game||state.game.mode!=='camera'||state.game.over||state.modal||state.screen!=='game')return;
   const g=grab();
-  if(!cam.prev||cam.prev.length!==g.length){cam.prev=g;cam.ref=g;return}
-  const m=cam.mask,th=cam.th,lim=limits(),N=m.length,pv=cam.prev;let mot=0;
-  for(let i=0;i<N;i++)if(m[i]&&cdiff(g,pv,i)>th)mot++;
-  cam.prev=g;cam.lastMot=mot;
-  if(mot>lim.trig){cam.moving=true;cam.stable=0;if(cam.debug)debugStatus('Movement');return}
-  cam.stable++;
-  // look once things have been still for ~0.45 s after movement, and every ~1.5 s anyway
-  if((cam.stable===4&&cam.moving)||cam.stable%14===0){cam.moving=false;evaluate(g)}
+  if(!cam.prev||cam.prev.length!==g.length){cam.prev=g;cam.ref=g;cam.noise=0;cam.fc=0;return}
+  const lim=limits(),mot=changed(g,cam.prev,cam.th).n;
+  cam.prev=g;cam.lastMot=mot;cam.fc=(cam.fc||0)+1;
+  // learn the camera's normal flicker so it isn't mistaken for movement
+  const trig=Math.max(lim.trig,(cam.noise||0)*2.5+4);cam.lastTrig=trig;
+  if(mot<=trig)cam.noise=(cam.noise||0)*0.9+mot*0.1;
+  if(mot>trig&&mot<lim.big*3){cam.moving=true;cam.stable=0;if(cam.debug)debugStatus('Movement');if(cam.fc%18)return}
+  else if(mot>trig){cam.moving=true;cam.stable=0;return}
+  else cam.stable++;
+  // look once things have been still for ~0.45 s after movement, and every ~2 s anyway
+  if((cam.stable===4&&cam.moving)||cam.fc%18===0){cam.moving=false;evaluate(g)}
   else if(cam.debug&&cam.stable%3===0)debugDraw(null);
 }
 function evaluate(g){
-  const{W,H,mask:m,ref}=cam,th=cam.th+6,ch=new Uint8Array(W*H),lim=limits();let cnt=0;
-  for(let i=0;i<ch.length;i++)if(m[i]&&cdiff(g,ref,i)>th){ch[i]=1;cnt++}
+  const{W,H,ref}=cam,th=cam.th+6,lim=limits(),{ch,n:cnt}=changed(g,ref,th);
   const G=state.game;
   cam.lastCnt=cnt;
   if(cnt<lim.min){cam.ref=g;if(cam.debug){debugDraw(ch);debugStatus('No dart')}return}
@@ -762,7 +774,7 @@ function debugDraw(ch,tip){
   if(ch)cam.dbg={ch,tip,t:performance.now()};
   drawOverlay();
 }
-function debugStatus(t){const l=limits();setStatus(`${t} · move ${cam.lastMot|0}/${l.trig|0} · change ${cam.lastCnt|0}/${l.min|0}`,1)}
+function debugStatus(t){const l=limits();setStatus(`${t} · move ${cam.lastMot|0}/${(cam.lastTrig||l.trig)|0} · change ${cam.lastCnt|0}/${l.min|0}`,1)}
 function findTip(ch,W,H,minSize,L){
   L=L||60;
   const keep=new Uint8Array(W*H);

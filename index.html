@@ -692,7 +692,7 @@ async function openCamera(user){
     try{st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}})}
     catch(e){if(e.name=='NotAllowedError'||e.name=='SecurityError')throw e;st=await navigator.mediaDevices.getUserMedia({audio:false,video:true})}
     if(!wantCam()){st.getTracks().forEach(t=>t.stop());setStatus('Camera off');return}
-    cam.stream=st;cam.declined=false;cam.stoppedHidden=false;cam.busyTries=0;
+    cam.stream=st;cam.declined=false;cam.stoppedHidden=false;cam.busyTries=0;cam.focusDone=false;cam.sharpMax=0;cam.startT=performance.now();
     st.getVideoTracks().forEach(t=>t.addEventListener('ended',()=>{if(cam.stream===st){stopCamera();if(wantCam())setTimeout(()=>{if(wantCam())startCamera(false)},500);else setStatus('Camera paused')}}));
     setupZoom(st.getVideoTracks()[0]);
     const v=$('vid');v.srcObject=st;
@@ -770,6 +770,7 @@ function align(a,b){
 // pixels that changed by more than th, after removing brightness/contrast changes and allowing a 1-pixel wobble
 // (a pixel only counts if no neighbour in the old picture matches it); lone pixels are dropped as noise
 function changed(a,b,th,d){
+  if(cam.hunting){a=smooth(a);b=smooth(b)}
   const{W,H,mask:m}=cam;d=d||0;const{g:k,o}=shift(a,b,d),raw=new Uint8Array(W*H),out=new Uint8Array(W*H);let n=0;
   const df=(j,q)=>Math.max(Math.abs(a[j]-k[0]*b[q]-o[0]),Math.abs(a[j+1]-k[1]*b[q+1]-o[1]),Math.abs(a[j+2]-k[2]*b[q+2]-o[2]));
   for(let y=2;y<H-2;y++)for(let x=2;x<W-2;x++){const i=y*W+x;if(!m[i])continue;const j=i*3,c=i+d;if(c<W+1||c>=W*H-W-1)continue;
@@ -780,17 +781,36 @@ function changed(a,b,th,d){
     if(raw[i-1]+raw[i+1]+raw[i-W]+raw[i+W]+raw[i-W-1]+raw[i-W+1]+raw[i+W-1]+raw[i+W+1]>=2){out[i]=1;n++}}
   return{ch:out,n};
 }
+// light 3×3 smoothing: the phone's autofocus keeps changing how sharp the wires look
+const smoothed=new WeakMap();
+function smooth(g){
+  if(cam.noSmooth)return g;
+  const hit=smoothed.get(g);if(hit)return hit;
+  const{W,H}=cam,t=new Uint8Array(g.length),o=new Uint8Array(g.length);
+  for(let y=0;y<H;y++){const r=y*W*3;for(let x=0;x<W;x++){const a=r+Math.max(0,x-1)*3,b=r+x*3,c=r+Math.min(W-1,x+1)*3;for(let k=0;k<3;k++)t[b+k]=(g[a+k]+2*g[b+k]+g[c+k]+2)>>2}}
+  for(let y=0;y<H;y++){const a=Math.max(0,y-1)*W*3,b=y*W*3,c=Math.min(H-1,y+1)*W*3;for(let i=0;i<W*3;i++)o[b+i]=(t[a+i]+2*t[b+i]+t[c+i]+2)>>2}
+  smoothed.set(g,o);return o}
+// how sharp the board looks: when this keeps jumping the autofocus is hunting
+function sharpness(g){const{W,H,mask:m}=cam;let s=0,n=0;for(let y=2;y<H-2;y+=2)for(let x=2;x<W-2;x+=3){const i=y*W+x;if(!m[i])continue;s+=Math.abs(g[i*3+4]-g[i*3+1]);n++}return n?s/n:0}
 function tick(feed){
   const v=$('vid');
   if(cam.feedOnly&&!feed)return;
   if(!feed&&(!cam.stream||!v.videoWidth||cam.calMode||!cam.hI2B||!cam.mask||!state.game||state.game.mode!=='camera'||state.game.over||state.modal||state.screen!=='game'))return;
   const g=feed||grab();
+  const sh=sharpness(g),shR=cam.sharp?Math.abs(sh-cam.sharp)/(cam.sharp||1):0;cam.sharp=sh;
+  {const s=sh;
+    // once the board has looked sharp for a moment, hold the focus there so it stops hunting
+    cam.sharpMax=Math.max((cam.sharpMax||0)*0.995,s);
+    if(!feed&&!cam.focusDone&&performance.now()-(cam.startT||0)>3000&&s>=0.97*cam.sharpMax)lockFocus()}
   if(!cam.prev||cam.prev.length!==g.length){cam.prev=g;cam.ref=g;cam.empty=g;cam.noise=0;cam.fc=0;return}
   const lim=limits(),mot=changed(g,cam.prev,cam.th).n;
   cam.prev=g;cam.lastMot=mot;if(cam.mtrace)cam.mtrace.push(mot);cam.fc=(cam.fc||0)+1;
   // learn the camera's normal flicker so it isn't mistaken for movement
   const trig=Math.max(lim.trig,(cam.noise||0)*2.5+4);cam.lastTrig=trig;
   if(mot<=trig){cam.noise=(cam.noise||0)*0.9+mot*0.1;cam.movingFor=0}
+  // sharpness jumping while nobody is in front = autofocus hunting: then compare smoothed pictures
+  if(mot<cam.maskN*0.02){cam.huntLvl=(cam.huntLvl||0)*0.95+Math.min(shR,0.3)*0.05;
+    if(!cam.hunting&&cam.huntLvl>0.03)cam.hunting=true;else if(cam.hunting&&cam.huntLvl<0.015)cam.hunting=false}
   if(mot>trig){cam.moving=true;cam.stable=0;
     // endless small "movement" is flicker, not a person: slowly learn it as noise
     cam.movingFor=(cam.movingFor||0)+1;if(cam.movingFor>45&&mot<lim.big)cam.noise=cam.noise*0.95+mot*0.05;
@@ -1119,6 +1139,13 @@ function drawLoupe(u,v){
   c.strokeStyle='#ff4d57';c.lineWidth=2;c.beginPath();c.moveTo(S/2,S/2-60);c.lineTo(S/2,S/2-6);c.moveTo(S/2,S/2+6);c.lineTo(S/2,S/2+60);c.moveTo(S/2-60,S/2);c.lineTo(S/2-6,S/2);c.moveTo(S/2+6,S/2);c.lineTo(S/2+60,S/2);c.stroke();c.fillStyle='#ff4d57';c.fillRect(S/2-1.5,S/2-1.5,3,3);
 }
 function loupeLoop(){if(cam.drag<0){$('loupe').hidden=true;return}const p=cam.pts[cam.drag];if(p)drawLoupe(p[0],p[1]);requestAnimationFrame(loupeLoop)}
+function lockFocus(){
+  cam.focusDone=true;
+  try{const t=cam.stream&&cam.stream.getVideoTracks()[0];if(!t||!t.getCapabilities)return;
+    const c=t.getCapabilities(),st=t.getSettings();
+    if(c.focusMode&&c.focusMode.includes('manual')&&st.focusDistance!=null)t.applyConstraints({advanced:[{focusMode:'manual',focusDistance:st.focusDistance}]}).catch(()=>{});
+  }catch(e){}
+}
 function setupZoom(track){
   const zr=$('zoomRow'),z=$('zoom');let caps={};
   try{caps=track.getCapabilities?track.getCapabilities():{}}catch(e){}

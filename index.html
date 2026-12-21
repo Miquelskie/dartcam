@@ -656,7 +656,9 @@ async function openCamera(user){
   const msg=$('camMsg');
   if(!user){
     const p=await camPerm();
-    if(p=='prompt'){setStatus('Camera off');camButton('Turn on camera','DartCam needs the camera to see your darts.');return}
+    // Chrome would need to ask: do that by itself once per app start if the app is in front, otherwise wait for a tap
+    if(p=='prompt'&&(cam.askedOnce||!document.hasFocus())){setStatus('Camera off');camButton('Turn on camera','DartCam needs the camera to see your darts. When Chrome asks, choose <b>Allow while visiting the site</b> so it remembers.');return}
+    if(p=='prompt')cam.askedOnce=true;
     if(p=='denied'){setStatus('Camera blocked');showCamError('NotAllowedError','denied');return}
   }
   setStatus('Starting camera…');msg.hidden=true;

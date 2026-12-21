@@ -184,6 +184,8 @@ body.calibrating #game:not([hidden]){grid-template-columns:minmax(0,1fr);grid-te
 .dlg td:first-child,.dlg th:first-child{text-align:left;color:var(--mute)}
 .dlg .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .dlg .row button{flex:1 1 120px}
+#upd{position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top));transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:10px;background:var(--sisal);color:#151515;border-radius:12px;padding:6px 6px 6px 14px;font-weight:600;box-shadow:0 6px 20px #000a;width:max-content;max-width:calc(100% - 20px)}
+#upd button{background:#151515;color:var(--ink);border:0;min-height:40px}
 @media(prefers-reduced-motion:no-preference){.pc{transition:background .2s}}
 </style>
 </head>
@@ -270,6 +272,7 @@ body.calibrating #game:not([hidden]){grid-template-columns:minmax(0,1fr);grid-te
 </nav>
 <div id="sheet" hidden></div>
 <div id="modal" hidden></div>
+<div id="upd" hidden>New version of DartCam <button id="updBtn">Update</button></div>
 
 <script>
 {
@@ -676,8 +679,8 @@ async function openCamera(user){
   if(!user){
     const p=await camPerm();
     // Chrome would need to ask: do that by itself once per app start if the app is in front, otherwise wait for a tap
-    if(p=='prompt'&&(cam.askedOnce||!document.hasFocus())){setStatus('Camera off');camButton('Turn on camera','DartCam needs the camera to see your darts. When Chrome asks, choose <b>Allow while visiting the site</b> so it remembers.');return}
-    if(p=='prompt')cam.askedOnce=true;
+    // Chrome would need to ask: do it by itself while the app is in front, unless you said no this session
+    if(p=='prompt'&&(cam.declined||!document.hasFocus())){setStatus('Camera off');camButton('Turn on camera',(cam.stoppedHidden?'The camera stopped when the screen turned off or you left the app. ':'')+'When Chrome asks, choose <b>Allow while visiting the site</b> so it remembers.');return}
     if(p=='denied'){setStatus('Camera blocked');showCamError('NotAllowedError','denied');return}
   }
   setStatus('Starting camera…');msg.hidden=true;
@@ -687,7 +690,7 @@ async function openCamera(user){
     try{st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}})}
     catch(e){if(e.name=='NotAllowedError'||e.name=='SecurityError')throw e;st=await navigator.mediaDevices.getUserMedia({audio:false,video:true})}
     if(!wantCam()){st.getTracks().forEach(t=>t.stop());setStatus('Camera off');return}
-    cam.stream=st;
+    cam.stream=st;cam.declined=false;cam.stoppedHidden=false;
     st.getVideoTracks().forEach(t=>t.addEventListener('ended',()=>{if(cam.stream===st){stopCamera();if(wantCam())setTimeout(()=>{if(wantCam())startCamera(false)},500);else setStatus('Camera paused')}}));
     setupZoom(st.getVideoTracks()[0]);
     const v=$('vid');v.srcObject=st;
@@ -707,7 +710,7 @@ async function openCamera(user){
     const n=e&&e.name,p=await camPerm();
     // "not allowed" while the permission isn't actually blocked: usually Chrome refusing a request
     // made while the app wasn't in front yet. Just offer a button.
-    if((n=='NotAllowedError'||n=='SecurityError')&&p!='denied'&&window.isSecureContext!==false){setStatus('Camera off');camButton('Turn on camera');return}
+    if((n=='NotAllowedError'||n=='SecurityError')&&p!='denied'&&window.isSecureContext!==false){cam.declined=!user;setStatus('Camera off');camButton('Turn on camera');return}
     showCamError(n,p);
   }
 }
@@ -1072,13 +1075,17 @@ function ovPos(e){const r=$('ov').getBoundingClientRect();return[(e.clientX-r.le
 let wl=null;
 async function wake(on){
   try{
-    if(on&&!wl&&navigator.wakeLock){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>wl=null)}
+    if(on&&!wl&&navigator.wakeLock&&document.visibilityState=='visible'){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>wl=null)}
     if(!on&&wl){await wl.release();wl=null}
   }catch(e){wl=null}
 }
+// keep the screen on during a game: Chrome can refuse or drop the request, so keep asking
+setInterval(()=>{if(state.screen=='game'&&!wl)wake(true)},5000);
+addEventListener('pointerdown',()=>{if(state.screen=='game'&&!wl)wake(true)},true);
+addEventListener('focus',()=>{if(state.screen=='game')wake(true);if(wantCam()&&!camLive())startCamera(false)});
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState=='visible'){if(state.screen=='game')wake(true);clearTimeout(cam.vt);cam.vt=setTimeout(()=>{if(wantCam())startCamera(false)},600)}
-  else if(cam.stream){stopCamera();setStatus('Camera paused')}
+  else if(cam.stream){stopCamera();cam.stoppedHidden=true;setStatus('Camera paused')}
 });
 addEventListener('pageshow',()=>{clearTimeout(cam.vt);cam.vt=setTimeout(()=>{if(wantCam())startCamera(false)},600)});
 $('camMsg').addEventListener('click',e=>{if(e.target.id=='camRetry')startCamera(true)});
@@ -1172,6 +1179,19 @@ $('modal').addEventListener('click',e=>{
   else if(id=='mClear'){LS.set('dartcam.hist',[]);state.modal=null;render()}
 });
 addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key=='z'&&state.screen=='game'){e.preventDefault();undo()}});
+
+/* ---------- updates: offer a reload when a new version is online, so the app needn't be closed
+   (closing it can make Chrome forget a camera permission given "this time") ---------- */
+const pageUrl=()=>location.href.split('#')[0];
+const textHash=t=>{let h=0;for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;return h};
+let verHash=null;
+async function checkUpdate(){
+  try{const r=await fetch(pageUrl(),{cache:'no-store'});if(!r.ok)return;const h=textHash(await r.text());
+    if(verHash===null)verHash=h;else if(h!==verHash)$('upd').hidden=false}catch(e){}
+}
+checkUpdate();setInterval(checkUpdate,120000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible')checkUpdate()});
+$('updBtn').onclick=()=>{save();location.reload()};
 
 /* ---------- boot ---------- */
 function start(d){

@@ -123,7 +123,20 @@ body.ingame main{flex:1;min-height:0;width:100%;padding:calc(6px + env(safe-area
 .calbar{padding:8px 10px;border-radius:10px;background:#231f12;border:1px solid #5a4d2a;font-size:14px}
 .calbar p{margin:0 0 6px;line-height:1.35}
 .calbar .row{display:flex;gap:8px}
-.calbar .row button{flex:1;min-height:40px}
+.calbar .row button{flex:1;min-height:42px}
+.calbar .row+.row{margin-top:6px}
+.calbar .zrow{align-items:center;gap:10px;font-weight:600}
+.calbar input[type=range]{flex:1;accent-color:var(--sisal);height:32px}
+.calbar .nudge{align-items:center}
+.calbar .nudge span{flex:1.4;font-weight:600}
+.calbar .nudge button{font-size:20px;padding:0}
+#loupe{position:absolute;width:150px;height:150px;border-radius:50%;border:3px solid #f6d36b;box-shadow:0 6px 20px #000c;pointer-events:none;background:#000;z-index:3}
+body.calibrating .gtop,body.calibrating .gbot,body.calibrating #viewSeg{display:none}
+body.calibrating #game:not([hidden]){grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);grid-template-areas:"stage"}
+@media(orientation:landscape) and (max-height:600px){
+  body.calibrating .stage{display:grid;grid-template-columns:minmax(0,1fr) 250px;grid-template-rows:auto minmax(0,1fr);grid-template-areas:"media row" "media bar"}
+  body.calibrating #camRow{grid-area:row}body.calibrating #calBar{grid-area:bar;overflow:auto}body.calibrating .media{grid-area:media}
+}
 .actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .actions button{min-height:50px}
 .sub{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
@@ -217,12 +230,15 @@ body.ingame main{flex:1;min-height:0;width:100%;padding:calc(6px + env(safe-area
       </div>
       <div class="calbar" id="calBar" hidden>
         <p id="calTxt"></p>
+        <div class="row zrow" id="zoomRow" hidden><label for="zoom">Zoom</label><input type="range" id="zoom" min="1" max="2" step="0.1" value="1"></div>
+        <div class="row nudge" id="nudgeRow" hidden><span id="selTxt"></span><button data-d="l" aria-label="Move point left">←</button><button data-d="u" aria-label="Move point up">↑</button><button data-d="d" aria-label="Move point down">↓</button><button data-d="r" aria-label="Move point right">→</button></div>
         <div class="row"><button id="calReset">Reset points</button><button class="go" id="calDone" disabled>Done</button></div>
       </div>
       <div class="media showcam" id="media">
         <div class="vwrap" id="vwrap">
           <video id="vid" playsinline muted autoplay></video>
           <canvas id="ov"></canvas>
+          <canvas id="loupe" width="300" height="300" hidden></canvas>
           <div class="cammsg" id="camMsg" hidden></div>
         </div>
         <svg id="board" viewBox="-200 -200 400 400" aria-label="Dartboard: tap where the dart landed"></svg>
@@ -464,6 +480,7 @@ function renderSheet(){
 function go(screen){
   state.screen=screen;
   document.body.classList.toggle('ingame',screen=='game');
+  document.body.classList.toggle('calibrating',screen=='game'&&cam.calMode);
   for(const s of['setup','game','stats'])$(s).hidden=s!==screen;
   $('appTitle').textContent=screen=='stats'?'Stats':'New game';
   $('tabPlay').setAttribute('aria-current',screen=='stats'?'false':'page');
@@ -509,7 +526,7 @@ function renderGame(){
   $('turn').innerHTML=chips+`<span class="ttot">${t.bust?0:tot}</span><div class="hint">${hint}</div>`;
   const cm=g.mode=='camera',view=cm?state.view:'board';
   $('camRow').hidden=!cm;
-  if(!cm){$('calBar').hidden=true}
+  if(!cm){$('calBar').hidden=true;if(cam.calMode){cam.calMode=false;document.body.classList.remove('calibrating')}}
   $('media').className='media '+(view=='cam'?'showcam':'showboard');
   for(const b of $('viewSeg').children)b.setAttribute('aria-pressed',b.dataset.v==view);
   fitMedia();
@@ -581,7 +598,7 @@ function renderModal(){
 }
 
 /* ---------- camera & detection ---------- */
-const cam={stream:null,timer:null,W:320,H:180,prev:null,ref:null,mask:null,maskN:1,stable:0,moving:false,
+const cam={nudging:-1,drag:-1,sel:-1,stream:null,timer:null,W:320,H:180,prev:null,ref:null,mask:null,maskN:1,stable:0,moving:false,
   pts:(LS.get('dartcam.cal',null)||[]),calMode:false,drag:-1,hB2I:null,hI2B:null,th:24,cv:null,cx:null,flashT:0};
 
 function solveH(src,dst){
@@ -628,6 +645,7 @@ async function openCamera(){
     if(!wantCam()){st.getTracks().forEach(t=>t.stop());setStatus('Camera off');return}
     cam.stream=st;
     st.getVideoTracks().forEach(t=>t.addEventListener('ended',()=>{if(cam.stream===st){stopCamera();if(wantCam())startCamera();else setStatus('Camera paused')}}));
+    setupZoom(st.getVideoTracks()[0]);
     const v=$('vid');v.srcObject=st;
     await v.play().catch(()=>{});
     await new Promise(r=>{if(v.videoWidth)r();else{v.onloadedmetadata=()=>r();setTimeout(r,4000)}});
@@ -755,24 +773,51 @@ function drawOverlay(){
     }
   }
   if(cam.calMode){
-    cam.pts.forEach((p,i)=>{const px=p[0]*w,py=p[1]*h;x.strokeStyle='#f6d36b';x.lineWidth=2;x.beginPath();x.arc(px,py,14,0,7);x.stroke();x.beginPath();x.moveTo(px-20,py);x.lineTo(px+20,py);x.moveTo(px,py-20);x.lineTo(px,py+20);x.stroke();x.fillStyle='#f6d36b';x.font='700 14px Barlow,sans-serif';x.fillText(String(i+1),px+16,py-16)});
+    cam.pts.forEach((p,i)=>{if(i===cam.drag||i===cam.nudging)return;const px=p[0]*w,py=p[1]*h,c=i===cam.sel?'#ff4d57':'#f6d36b';x.strokeStyle=c;x.lineWidth=2;x.beginPath();x.arc(px,py,12,0,7);x.stroke();x.beginPath();for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){x.moveTo(px+a*4,py+b*4);x.lineTo(px+a*18,py+b*18)}x.stroke();x.fillStyle=c;x.font='700 14px Barlow,sans-serif';x.fillText(String(i+1),px+18,py-14)});
   }
 }
 function beginCal(){
-  cam.calMode=true;state.view='cam';if(state.game)renderGame();$('calBar').hidden=false;
+  cam.calMode=true;state.view='cam';cam.sel=-1;
+  document.body.classList.add('calibrating');
+  if(state.game)renderGame();$('calBar').hidden=false;
   if(cam.pts.length>=4)cam.pts=cam.pts.slice(0,4);
   updCal();
 }
 function updCal(){
   const n=cam.pts.length;
-  $('calTxt').innerHTML=n<4?`Tap point <b>${n+1} of 4</b>: the <b>outer edge of the double ring</b> at the ${CAL_NAMES[n]}.`:'Drag any point so the yellow rings sit on the wires, then press Done.';
+  $('calTxt').innerHTML=n<4?(n==0&&!$('zoomRow').hidden?'Zoom in until the board fills most of the picture. Then ':'')+`<b>Point ${n+1} of 4:</b> the outer edge of the double ring at the <b>${CAL_NAMES[n]}</b>. Touch, slide until the cross in the magnifier sits on it, and let go.`:'Check that the yellow rings sit on the board\'s wires. Drag a point, or pick one and use the arrows, then press Done.';
   $('calDone').disabled=n<4;
+  $('nudgeRow').hidden=cam.sel<0;
+  if(cam.sel>=0)$('selTxt').textContent='Point '+(cam.sel+1);
   setStatus('Calibrating');
   drawOverlay();
 }
 function endCal(){
-  cam.calMode=false;$('calBar').hidden=true;
-  LS.set('dartcam.cal',cam.pts);computeH();setStatus('Watching the board',1);drawOverlay();
+  cam.calMode=false;cam.sel=-1;cam.drag=-1;cam.nudging=-1;clearTimeout(cam.lt);$('loupe').hidden=true;$('calBar').hidden=true;
+  document.body.classList.remove('calibrating');
+  LS.set('dartcam.cal',cam.pts);computeH();setStatus('Watching the board',1);
+  if(state.game)renderGame();
+}
+function drawLoupe(u,v){
+  const L=$('loupe'),vd=$('vid'),o=$('ov'),W=o.clientWidth,H=o.clientHeight;if(!vd.videoWidth||!W)return;
+  const D=150,Z=4,lx=Math.min(Math.max(u*W-D/2,0),W-D);let ly=v*H-D-50;if(ly<0)ly=Math.min(v*H+50,H-D);
+  L.style.left=lx+'px';L.style.top=ly+'px';L.hidden=false;
+  const c=L.getContext('2d'),S=L.width,sx=vd.videoWidth/W,sw=D/Z;
+  c.clearRect(0,0,S,S);
+  c.drawImage(vd,(u*W-sw/2)*sx,(v*H-sw/2)*(vd.videoHeight/H),sw*sx,sw*(vd.videoHeight/H),0,0,S,S);
+  const dpr=o.width/W;c.drawImage(o,(u*W-sw/2)*dpr,(v*H-sw/2)*dpr,sw*dpr,sw*dpr,0,0,S,S);
+  c.strokeStyle='#ff4d57';c.lineWidth=2;c.beginPath();c.moveTo(S/2,S/2-60);c.lineTo(S/2,S/2-6);c.moveTo(S/2,S/2+6);c.lineTo(S/2,S/2+60);c.moveTo(S/2-60,S/2);c.lineTo(S/2-6,S/2);c.moveTo(S/2+6,S/2);c.lineTo(S/2+60,S/2);c.stroke();c.fillStyle='#ff4d57';c.fillRect(S/2-1.5,S/2-1.5,3,3);
+}
+function loupeLoop(){if(cam.drag<0){$('loupe').hidden=true;return}const p=cam.pts[cam.drag];if(p)drawLoupe(p[0],p[1]);requestAnimationFrame(loupeLoop)}
+function setupZoom(track){
+  const zr=$('zoomRow'),z=$('zoom');let caps={};
+  try{caps=track.getCapabilities?track.getCapabilities():{}}catch(e){}
+  if(!caps.zoom||caps.zoom.max<=caps.zoom.min){zr.hidden=true;return}
+  z.min=caps.zoom.min;z.max=Math.min(caps.zoom.max,8);z.step=caps.zoom.step||0.1;
+  const saved=LS.get('dartcam.zoom',null);
+  z.value=saved!=null?saved:(track.getSettings().zoom||caps.zoom.min);
+  zr.hidden=false;
+  if(saved!=null)track.applyConstraints({advanced:[{zoom:+saved}]}).catch(()=>{});
 }
 function ovPos(e){const r=$('ov').getBoundingClientRect();return[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
 
@@ -821,18 +866,39 @@ $('sheet').addEventListener('click',e=>{
   else if(b.id=='shStats')location.replace('#stats');
   else if(b.id=='shEnd'){closeSheet();state.modal='end';renderModal()}
 });
-$('calReset').onclick=()=>{cam.pts=[];cam.hB2I=null;updCal()};
+$('calReset').onclick=()=>{cam.pts=[];cam.sel=-1;cam.hB2I=null;updCal()};
 $('calDone').onclick=endCal;
 const ov=$('ov');
+const clamp01=([u,v])=>[Math.min(Math.max(u,0),1),Math.min(Math.max(v,0),1)];
 ov.addEventListener('pointerdown',e=>{
   if(!cam.calMode)return;
-  const[u,v]=ovPos(e);
-  if(cam.pts.length<4){cam.pts.push([u,v]);if(cam.pts.length==4)computeH();updCal();return}
-  let bi=-1,bd=0.08;cam.pts.forEach((p,i)=>{const d=Math.hypot(p[0]-u,p[1]-v);if(d<bd){bd=d;bi=i}});
-  if(bi>=0){cam.drag=bi;ov.setPointerCapture(e.pointerId)}
+  e.preventDefault();
+  const[u,v]=ovPos(e);let bi=-1;
+  if(cam.pts.length<4){cam.pts.push([u,v]);bi=cam.pts.length-1}
+  else{let bd=0.18;cam.pts.forEach((p,i)=>{const d=Math.hypot(p[0]-u,p[1]-v);if(d<bd){bd=d;bi=i}})}
+  if(bi<0)return;
+  cam.drag=bi;cam.sel=bi;cam.pts[bi]=clamp01([u,v]);
+  $('selTxt').textContent='Point '+(bi+1);$('nudgeRow').hidden=false;
+  ov.setPointerCapture(e.pointerId);
+  if(cam.pts.length==4)computeH();
+  drawOverlay();loupeLoop();
 });
-ov.addEventListener('pointermove',e=>{if(cam.drag<0)return;cam.pts[cam.drag]=ovPos(e);computeH();drawOverlay()});
-ov.addEventListener('pointerup',()=>{cam.drag=-1});
+ov.addEventListener('pointermove',e=>{if(cam.drag<0)return;cam.pts[cam.drag]=clamp01(ovPos(e));if(cam.pts.length==4)computeH();drawOverlay()});
+const endDrag=()=>{if(cam.drag<0)return;cam.drag=-1;$('loupe').hidden=true;if(cam.pts.length==4)computeH();updCal()};
+ov.addEventListener('pointerup',endDrag);ov.addEventListener('pointercancel',endDrag);
+$('nudgeRow').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b||cam.sel<0)return;
+  const p=cam.pts[cam.sel],W=ov.clientWidth||300,H=ov.clientHeight||300,d=b.dataset.d;
+  if(d=='l')p[0]-=1/W;if(d=='r')p[0]+=1/W;if(d=='u')p[1]-=1/H;if(d=='d')p[1]+=1/H;
+  cam.pts[cam.sel]=clamp01(p);if(cam.pts.length==4)computeH();cam.nudging=cam.sel;drawOverlay();
+  drawLoupe(cam.pts[cam.sel][0],cam.pts[cam.sel][1]);clearTimeout(cam.lt);cam.lt=setTimeout(()=>{cam.nudging=-1;if(cam.drag<0)$('loupe').hidden=true;drawOverlay()},1500);
+});
+$('zoom').addEventListener('input',e=>{
+  const t=cam.stream&&cam.stream.getVideoTracks()[0];if(!t)return;
+  t.applyConstraints({advanced:[{zoom:+e.target.value}]}).catch(()=>{});
+  LS.set('dartcam.zoom',+e.target.value);
+  if(cam.pts.length){cam.pts=[];cam.sel=-1;cam.hB2I=null;updCal()}
+});
 addEventListener('resize',fitMedia);
 $('viewSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!state.game)return;state.view=b.dataset.v;if(state.view=='cam')state.game.edit=-1;renderGame()});
 

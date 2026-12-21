@@ -20,7 +20,29 @@ h1,h2,h3,.rem,.big,.logo{font-family:"Barlow Condensed",Barlow,system-ui,sans-se
 header{display:flex;align-items:center;gap:10px;padding:8px 14px;background:#0a0b0a;border-bottom:4px solid var(--red);position:sticky;top:0;z-index:5}
 .logo{font-size:26px;font-weight:800;display:flex;align-items:center;gap:8px}
 .logo svg{width:28px;height:28px}
-nav{margin-left:auto;display:flex;gap:6px}
+#appTitle{margin-left:auto;font:700 20px "Barlow Condensed",sans-serif;color:var(--mute)}
+body{padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+body.ingame{padding-bottom:0}
+body.ingame header,body.ingame #tabs{display:none}
+#tabs{position:fixed;left:0;right:0;bottom:0;z-index:10;display:grid;grid-template-columns:1fr 1fr;background:#0a0b0a;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+#tabs button{border:0;border-radius:0;background:none;min-height:60px;display:grid;place-items:center;gap:0;padding:6px 0 4px;font-size:13px;color:var(--mute)}
+#tabs svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#tabs button[aria-current=page]{color:var(--ink)}
+#tabs button[aria-current=page] svg{stroke:var(--red)}
+.startbar{position:sticky;bottom:calc(68px + env(safe-area-inset-bottom));z-index:4;margin:0 -14px -14px;padding:10px 14px 14px;background:var(--panel);border-top:1px solid var(--line);border-radius:0 0 14px 14px}
+@media(max-width:859px){.hero{display:none}#setup .panel{border:0;background:none;padding:0}#setup .startbar{background:var(--bg);margin:0 -14px;border-radius:0}}
+.startbar button{width:100%;min-height:54px;font-size:18px}
+.gbar{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.gbar button{min-height:40px;width:44px;padding:0;display:grid;place-items:center;flex:none}
+.gbar svg{width:22px;height:22px;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;fill:none}
+#gInfo{font:700 18px "Barlow Condensed",sans-serif;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sheet{position:fixed;inset:0;z-index:15;background:#0009;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--panel);border:1px solid var(--line);border-bottom:0;border-radius:18px 18px 0 0;width:min(100%,560px);max-height:88dvh;overflow:auto;padding:8px 16px calc(16px + env(safe-area-inset-bottom));display:grid;gap:12px}
+.sheet .grab{width:44px;height:5px;border-radius:3px;background:var(--line);margin:4px auto 2px}
+.sheet h3{font-size:18px;font-weight:700;margin-bottom:6px}
+.sheet .seg button{flex:1}
+.sheet .row{display:flex;gap:8px}.sheet .row button{flex:1;min-height:50px}
+@media(prefers-reduced-motion:no-preference){.sheet{animation:up .18s ease-out}@keyframes up{from{transform:translateY(40px);opacity:.5}}}
 button,select,input{font:600 16px Barlow,system-ui,sans-serif;color:var(--ink)}
 button{background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer;touch-action:manipulation}
 button:disabled{opacity:.4;cursor:default}
@@ -73,10 +95,7 @@ small{font-size:13px}
 
 /* game fills exactly one screen */
 body.ingame{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:none}
-body.ingame header{padding:4px 10px;border-bottom-width:3px}
-body.ingame header button{min-height:38px;padding:0 10px;font-size:14px}
-body.ingame .logo{font-size:22px}
-body.ingame main{flex:1;min-height:0;width:100%;padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
+body.ingame main{flex:1;min-height:0;width:100%;padding:calc(6px + env(safe-area-inset-top)) 10px calc(8px + env(safe-area-inset-bottom))}
 #game:not([hidden]){height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:"top" "stage" "bot";gap:6px}
 .gtop{grid-area:top}.stage{grid-area:stage}.gbot{grid-area:bot}
 .stage{display:flex;flex-direction:column;gap:6px;min-height:0}
@@ -109,10 +128,9 @@ body.ingame main{flex:1;min-height:0;width:100%;padding:8px 10px calc(8px + env(
 .actions button{min-height:50px}
 .sub{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .sub button{font-size:14px;min-height:38px;flex:1 1 auto}
-@media(max-height:700px) and (orientation:portrait){.pm span:last-child{display:none}.sub{display:none}.chip{height:42px}}
+@media(max-height:700px) and (orientation:portrait){.pm span:last-child{display:none}.chip{height:42px}}
 /* landscape phone: scores and buttons on the left, camera/board on the right */
 @media(orientation:landscape) and (max-height:600px){
-  body.ingame header{display:none}
   #game:not([hidden]){grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);grid-template-rows:minmax(0,1fr) auto;grid-template-areas:"top stage" "bot stage";column-gap:10px}
   .gtop{overflow:auto}
   .rem{font-size:clamp(30px,11dvh,56px)}
@@ -135,7 +153,7 @@ body.ingame main{flex:1;min-height:0;width:100%;padding:8px 10px calc(8px + env(
 .kv div{font-size:13px;color:var(--mute)}
 .kv b{display:block;font:700 24px "Barlow Condensed",sans-serif;color:var(--ink)}
 .trend{display:flex;align-items:end;gap:4px;height:70px;margin-top:14px;border-bottom:1px solid var(--line)}
-.trend i{flex:1;background:var(--green);border-radius:3px 3px 0 0;min-height:2px}
+.trend i{flex:1;max-width:26px;background:var(--green);border-radius:3px 3px 0 0;min-height:2px}
 .trend i.w{background:var(--red)}
 .recent{margin-top:18px}
 .recent h3{font-size:22px;margin-bottom:8px}
@@ -158,11 +176,7 @@ body.ingame main{flex:1;min-height:0;width:100%;padding:8px 10px calc(8px + env(
 <body>
 <header>
   <div class="logo"><svg viewBox="-10 -10 20 20" aria-hidden="true"><circle r="10" fill="#d42a35"/><circle r="7.5" fill="#111"/><circle r="5" fill="#1d8f4e"/><circle r="2.6" fill="#e9dcc0"/><circle r="1.2" fill="#d42a35"/></svg>DartCam</div>
-  <nav>
-    <button id="navGame" hidden>Game</button>
-    <button id="navNew">New game</button>
-    <button id="navStats">Stats</button>
-  </nav>
+  <span id="appTitle"></span>
 </header>
 
 <main>
@@ -185,16 +199,14 @@ body.ingame main{flex:1;min-height:0;width:100%;padding:8px 10px calc(8px + env(
       <div><h3>Scoring</h3><div class="seg" id="segMode"></div></div>
       <label class="check"><input type="checkbox" id="voice"> Call scores out loud</label>
       <p class="tips"><b>Camera tips:</b> put the phone on a stand about 1 m from the board, off to the side and a little below it, so the darts are seen side-on. Use even lighting with no moving shadows, then calibrate once by marking 4 points on the board.</p>
-      <div class="sub" style="margin-top:0">
-        <button class="pri" id="startBtn" style="flex:1 1 200px;min-height:52px;font-size:18px">Start game</button>
-        <button id="resumeBtn" hidden style="flex:1 1 140px;min-height:52px">Resume game</button>
-      </div>
+      <div class="startbar"><button class="pri" id="startBtn">Start game</button></div>
     </div>
   </section>
 
   <!-- GAME -->
   <section id="game" hidden>
     <div class="gtop">
+      <div class="gbar"><button id="menuBtn" aria-label="Game menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><span id="gInfo"></span></div>
       <div id="scores"></div>
       <div class="turn" id="turn"></div>
     </div>
@@ -202,12 +214,6 @@ body.ingame main{flex:1;min-height:0;width:100%;padding:8px 10px calc(8px + env(
       <div class="camrow" id="camRow">
         <div class="viewseg" id="viewSeg"><button data-v="cam" aria-pressed="true">Camera</button><button data-v="board" aria-pressed="false">Board</button></div>
         <span class="status" id="camStatus">Camera off</span>
-        <select id="sens" aria-label="Detection sensitivity">
-          <option value="34">Low</option>
-          <option value="24" selected>Medium</option>
-          <option value="16">High</option>
-        </select>
-        <button id="calBtn">Calibrate</button>
       </div>
       <div class="calbar" id="calBar" hidden>
         <p id="calTxt"></p>
@@ -229,11 +235,6 @@ body.ingame main{flex:1;min-height:0;width:100%;padding:8px 10px calc(8px + env(
         <button id="bounceBtn" title="Dart bounced out: scores zero">Bounce</button>
         <button class="go" id="nextBtn">Next</button>
       </div>
-      <div class="sub">
-        <button id="modeBtn"></button>
-        <button id="statsBtn2">Stats</button>
-        <button id="endBtn">End game</button>
-      </div>
     </div>
   </section>
 
@@ -245,6 +246,11 @@ body.ingame main{flex:1;min-height:0;width:100%;padding:8px 10px calc(8px + env(
   </section>
 </main>
 
+<nav id="tabs">
+  <button id="tabPlay"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/></svg>Play</button>
+  <button id="tabStats"><svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Stats</button>
+</nav>
+<div id="sheet" hidden></div>
 <div id="modal" hidden></div>
 
 <script>
@@ -328,7 +334,7 @@ function startGame(){
   state.game={id:String(Date.now()),start:s.start,dout:s.dout,first:s.legs,mode:s.mode,
     ps:names.map(n=>({name:n,rem:s.start,legs:0,ld:0,last:'',st:newStats()})),
     cur:0,starter:0,leg:1,turn:{d:[],from:s.start},await:false,edit:-1,undo:[],over:false};
-  state.modal=null;save();go('game');
+  state.modal=null;save();if(location.hash.slice(1)=='play')go('game');else nav('play');
   announce();
 }
 
@@ -430,11 +436,38 @@ function recordMatch(){
 function removeMatch(id){LS.set('dartcam.hist',LS.get('dartcam.hist',[]).filter(m=>m.id!==id))}
 
 /* ---------- rendering ---------- */
+/* app navigation: #play (game, or setup when no game is running), #stats, #menu (sheet over the game) */
+const live=()=>!!(state.game&&!state.game.over);
+function nav(h){if(location.hash.slice(1)===h)route();else location.hash=h}
+function route(){
+  const h=location.hash.slice(1);
+  const scr=h=='stats'?'stats':live()?'game':'setup';
+  if(scr!==state.screen||!document.body.dataset.ready)go(scr);
+  document.body.dataset.ready=1;
+  state.sheet=h=='menu'&&scr=='game';
+  renderSheet();
+}
+addEventListener('hashchange',route);
+function closeSheet(){if(location.hash=='#menu')history.back();else{state.sheet=false;renderSheet()}}
+function renderSheet(){
+  const S=$('sheet'),g=state.game;
+  if(!state.sheet||!g){S.hidden=true;S.innerHTML='';return}
+  const cm=g.mode=='camera',sb=(id,opts,val)=>`<div class="seg" id="${id}">${opts.map(([v,l])=>`<button type="button" data-v="${v}" aria-pressed="${String(v)===String(val)}">${l}</button>`).join('')}</div>`;
+  S.hidden=false;
+  S.innerHTML=`<div class="sheet" role="dialog" aria-label="Game menu"><div class="grab"></div>
+  <div><h3>Scoring</h3>${sb('shMode',[['camera','Camera'],['tap','Tap the board']],g.mode)}</div>
+  ${cm?`<button id="shCal">Recalibrate the camera</button><div><h3>Camera sensitivity</h3>${sb('shSens',[[34,'Low'],[24,'Medium'],[16,'High']],cam.th)}</div>`:''}
+  <label class="check"><input type="checkbox" id="shVoice" ${state.setup.voice?'checked':''}> Call scores out loud</label>
+  <div class="row"><button id="shStats">Stats</button><button class="pri" id="shEnd">End game</button></div>
+  <button id="shClose">Back to the game</button></div>`;
+}
 function go(screen){
   state.screen=screen;
   document.body.classList.toggle('ingame',screen=='game');
   for(const s of['setup','game','stats'])$(s).hidden=s!==screen;
-  $('navGame').hidden=!(state.game&&!state.game.over)||screen=='game';
+  $('appTitle').textContent=screen=='stats'?'Stats':'New game';
+  $('tabPlay').setAttribute('aria-current',screen=='stats'?'false':'page');
+  $('tabStats').setAttribute('aria-current',screen=='stats'?'page':'false');
   if(screen=='game'&&state.game&&state.game.mode=='camera')startCamera();else stopCamera();
   if(screen=='game')wake(true);else wake(false);
   render();
@@ -460,7 +493,6 @@ function renderSetup(){
   seg('segLegs',[[1,'Single leg'],[2,'First to 2'],[3,'First to 3'],[5,'First to 5']],s.legs,v=>s.legs=v);
   seg('segMode',[['camera','Camera'],['tap','Tap the board']],s.mode,v=>s.mode=v);
   $('voice').checked=!!s.voice;
-  $('resumeBtn').hidden=!(state.game&&!state.game.over);
 }
 
 function renderGame(){
@@ -481,7 +513,7 @@ function renderGame(){
   $('media').className='media '+(view=='cam'?'showcam':'showboard');
   for(const b of $('viewSeg').children)b.setAttribute('aria-pressed',b.dataset.v==view);
   fitMedia();
-  $('modeBtn').textContent=g.mode=='camera'?'Switch to tap only':'Use the camera';
+  $('gInfo').textContent=g.start+' · '+(g.first>1?'first to '+g.first+' · ':'')+'leg '+g.leg+(g.dout?'':' · straight out');
   $('undoBtn').disabled=!g.undo.length;
   $('missBtn').textContent=g.edit>=0?'Set miss':'Miss';
   renderMarks();
@@ -712,7 +744,7 @@ function drawOverlay(){
   }
 }
 function beginCal(){
-  cam.calMode=true;state.view='cam';if(state.game)renderGame();$('calBar').hidden=false;$('calBtn').hidden=true;
+  cam.calMode=true;state.view='cam';if(state.game)renderGame();$('calBar').hidden=false;
   if(cam.pts.length>=4)cam.pts=cam.pts.slice(0,4);
   updCal();
 }
@@ -724,7 +756,7 @@ function updCal(){
   drawOverlay();
 }
 function endCal(){
-  cam.calMode=false;$('calBar').hidden=true;$('calBtn').hidden=false;
+  cam.calMode=false;$('calBar').hidden=true;
   LS.set('dartcam.cal',cam.pts);computeH();setStatus('Watching the board',1);drawOverlay();
 }
 function ovPos(e){const r=$('ov').getBoundingClientRect();return[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
@@ -756,10 +788,19 @@ $('undoBtn').onclick=undo;
 $('missBtn').onclick=()=>throwDart({...MISS});
 $('bounceBtn').onclick=()=>throwDart({...MISS,label:'Bounce'});
 $('nextBtn').onclick=nextBtn;
-$('modeBtn').onclick=()=>{const g=state.game;g.mode=g.mode=='camera'?'tap':'camera';state.setup.mode=g.mode;save();if(g.mode=='camera')startCamera();else stopCamera();render()};
-$('endBtn').onclick=()=>{state.modal='end';renderModal()};
-$('sens').onchange=e=>{cam.th=+e.target.value;LS.set('dartcam.sens',cam.th)};
-$('calBtn').onclick=()=>{cam.pts=[];beginCal()};
+$('menuBtn').onclick=()=>nav('menu');
+$('sheet').addEventListener('click',e=>{
+  const g=state.game,t=e.target;if(!g)return;
+  if(t.id=='sheet'||t.id=='shClose')return closeSheet();
+  const b=t.closest('button');
+  if(t.id=='shVoice'){state.setup.voice=t.checked;save();return}
+  if(!b)return;
+  if(b.parentNode.id=='shMode'){g.mode=b.dataset.v;state.setup.mode=g.mode;save();if(g.mode=='camera')startCamera();else stopCamera();renderSheet();render()}
+  else if(b.parentNode.id=='shSens'){cam.th=+b.dataset.v;LS.set('dartcam.sens',cam.th);renderSheet()}
+  else if(b.id=='shCal'){closeSheet();cam.pts=[];beginCal()}
+  else if(b.id=='shStats')location.replace('#stats');
+  else if(b.id=='shEnd'){closeSheet();state.modal='end';renderModal()}
+});
 $('calReset').onclick=()=>{cam.pts=[];cam.hB2I=null;updCal()};
 $('calDone').onclick=endCal;
 const ov=$('ov');
@@ -774,26 +815,24 @@ ov.addEventListener('pointermove',e=>{if(cam.drag<0)return;cam.pts[cam.drag]=ovP
 ov.addEventListener('pointerup',()=>{cam.drag=-1});
 addEventListener('resize',fitMedia);
 $('viewSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!state.game)return;state.view=b.dataset.v;if(state.view=='cam')state.game.edit=-1;renderGame()});
-$('statsBtn2').onclick=()=>go('stats');
 
-$('navNew').onclick=()=>go('setup');
-$('navStats').onclick=()=>go('stats');
-$('navGame').onclick=()=>go('game');
+
+$('tabPlay').onclick=()=>{if(location.hash=='#stats'&&history.length>1&&state.cameFromPlay)history.back();else nav('play')};
+$('tabStats').onclick=()=>{state.cameFromPlay=location.hash!=='#stats';nav('stats')};
 $('addP').onclick=()=>{state.setup.players.push('Player '+(state.setup.players.length+1));save();renderSetup()};
 $('plist').addEventListener('input',e=>{const i=+e.target.id.slice(2);state.setup.players[i]=e.target.value;save()});
 $('plist').addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(!b)return;state.setup.players.splice(+b.dataset.rm,1);save();renderSetup()});
 $('voice').onchange=e=>{state.setup.voice=e.target.checked;save()};
 $('startBtn').onclick=startGame;
-$('resumeBtn').onclick=()=>go('game');
 $('clearBtn').onclick=()=>{state.modal='clear';renderModal()};
 $('modal').addEventListener('click',e=>{
   const id=e.target.id;
   if(id=='mNext')nextLeg();
   else if(id=='mUndo')undo();
-  else if(id=='mStats'){state.modal=null;go('stats')}
+  else if(id=='mStats'){state.modal=null;nav('stats')}
   else if(id=='mRematch'){state.modal=null;startGame()}
   else if(id=='mCancel'){state.modal=null;renderModal()}
-  else if(id=='mEnd'){state.modal=null;state.game=null;save();go('setup')}
+  else if(id=='mEnd'){state.modal=null;state.game=null;stopCamera();save();nav('play')}
   else if(id=='mClear'){LS.set('dartcam.hist',[]);state.modal=null;render()}
 });
 addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key=='z'&&state.screen=='game'){e.preventDefault();undo()}});
@@ -803,8 +842,9 @@ function start(d){
   state.setup={...DEF_SETUP,...(d&&d.setup||LS.get('dartcam.setup',{}))};
   state.game=(d&&'game' in d)?d.game:LS.get('dartcam.game',null);
   if(state.game&&!state.game.undo)state.game.undo=[];
-  cam.th=LS.get('dartcam.sens',24);$('sens').value=String(cam.th);
-  go(d&&d.screen&&(d.screen!='game'||state.game)?d.screen:'setup');
+  cam.th=LS.get('dartcam.sens',24);
+  if(location.hash=='#menu')history.replaceState(null,'','#play');
+  route();
   if(window.claude&&claude.hot)claude.hot.snapshot(()=>({setup:state.setup,game:state.game,screen:state.screen}));
 }
 window.DartCam={state,throwDart,scoreAt,checkout,findTip,nextBtn,undo};

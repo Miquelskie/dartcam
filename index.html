@@ -622,7 +622,26 @@ function computeH(){
   if(cam.pts.length<4){cam.hB2I=cam.hI2B=null;return}
   cam.hB2I=solveH(CAL_BOARD,cam.pts);cam.hI2B=solveH(cam.pts,CAL_BOARD);
   if(cam.hI2B)buildMask();
+  cam.foot=camFoot();
   cam.prev=cam.ref=null;
+}
+/* Where the camera is, from the calibration: anything sticking out of the board (a dart's barrel and
+   flights) appears pushed away from the point on the board straight in front of the camera (its "foot"),
+   so a dart's tip is its end nearest that point. Returns the foot in board mm, or null. */
+function camFoot(){
+  const v=$('vid'),Wp=v.videoWidth,Hp=v.videoHeight,h=cam.hB2I;if(!h||!Wp)return null;
+  const col=c=>[Wp*h[c]-Wp/2*h[6+c],Hp*h[3+c]-Hp/2*h[6+c],h[6+c]];
+  const h1=col(0),h2=col(1),h3=col(2),mx=Math.max(Wp,Hp);
+  const cand=[-(h1[0]*h2[0]+h1[1]*h2[1])/(h1[2]*h2[2]),-(h1[0]**2+h1[1]**2-h2[0]**2-h2[1]**2)/(h1[2]**2-h2[2]**2)]
+    .filter(q=>isFinite(q)&&q>0).map(Math.sqrt).filter(f=>f>0.3*mx&&f<6*mx);
+  const f=cand.length?cand.reduce((a,b)=>a+b)/cand.length:0.8*mx;
+  const k=v=>[v[0]/f,v[1]/f,v[2]],k1=k(h1),k2=k(h2),k3=k(h3);
+  const l=2/(Math.hypot(...k1)+Math.hypot(...k2)),r1=k1.map(q=>q*l),r2=k2.map(q=>q*l),t=k3.map(q=>q*l);
+  const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  const r3=[r1[1]*r2[2]-r1[2]*r2[1],r1[2]*r2[0]-r1[0]*r2[2],r1[0]*r2[1]-r1[1]*r2[0]];
+  const C=[-dot(r1,t),-dot(r2,t),-dot(r3,t)];
+  if(!C.every(isFinite))return null;
+  return{x:C[0],y:C[1],dist:Math.abs(C[2]),f};
 }
 function buildMask(){
   const{W,H}=cam,m=new Uint8Array(W*H);let n=0;
@@ -755,13 +774,20 @@ function evaluate(g){
   const G=state.game;
   cam.lastCnt=cnt;
   if(cnt<lim.min){cam.ref=g;if(cam.debug){debugDraw(ch);debugStatus('No dart')}return}
-  if(cnt>lim.big){cam.ref=g;if(G.await){pushUndo();advance();save();render();setStatus('Darts pulled: next player',1)}else setStatus('Big change seen: board reset',1);if(cam.debug)debugDraw(ch);return}
+  if(cnt>lim.big){
+    // someone is in front of the board: wait for them to step away before judging
+    const now=performance.now();cam.bigSince=cam.bigSince||now;if(cam.debug)debugDraw(ch);
+    if(now-cam.bigSince<6000){setStatus('Waiting for a clear view of the board…',1);return}
+    cam.bigSince=0;cam.ref=g;
+    if(G.await){pushUndo();advance();save();render();setStatus('Darts pulled: next player',1)}else setStatus('Board view changed: watching again',1);
+    return}
+  cam.bigSince=0;
   if(G.await){cam.ref=g;pushUndo();advance();save();render();setStatus('Darts pulled: next player',1);return}
   // a dart falling out makes the picture go back to how it was before that dart: don't count it
   if(!G.turn.d.length)cam.befores=[];
   for(const bf of cam.befores||[]){let sd=0,n=0;for(let i=0;i<ch.length;i++)if(ch[i]){sd+=cdiff(g,bf,i);n++}
     if(n&&sd/n<th*0.6){cam.ref=g;setStatus('A dart came out of the board: not counted. Fix it by tapping it if needed.',1);return}}
-  const tip=findTip(ch,W,H,lim.min,dartLen());
+  const tip=findTip(ch,W,H,lim.min,dartLen(),cam.foot);
   if(cam.debug)debugDraw(ch,tip);
   if(!tip){cam.ref=g;if(cam.debug)debugStatus('Change too scattered for a dart');return}
   (cam.befores=cam.befores||[]).push(ref);if(cam.befores.length>3)cam.befores.shift();
@@ -775,7 +801,7 @@ function debugDraw(ch,tip){
   drawOverlay();
 }
 function debugStatus(t){const l=limits();setStatus(`${t} · move ${cam.lastMot|0}/${(cam.lastTrig||l.trig)|0} · change ${cam.lastCnt|0}/${l.min|0}`,1)}
-function findTip(ch,W,H,minSize,L){
+function findTip(ch,W,H,minSize,L,foot){
   L=L||60;
   const keep=new Uint8Array(W*H);
   for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){
@@ -810,7 +836,14 @@ function findTip(ch,W,H,minSize,L){
   // the flights carry most of the changed area: the tip is the lighter, narrower end
   const end=lo=>{let s=0,q=0,c=0;for(let k=0;k<n;k++){const inEnd=lo?T[k]<tmin+0.35*len:T[k]>tmax-0.35*len;if(inEnd){s+=P[k];q+=P[k]*P[k];c++}}const m=c?s/c:0;return{c,w:c?Math.sqrt(Math.max(0,q/c-m*m)):0}};
   const A=end(true),B=end(false);
-  const lowTip=(A.c*(A.w+1))<=(B.c*(B.w+1));
+  let lowTip=(A.c*(A.w+1))<=(B.c*(B.w+1));
+  // with the camera's position known, the tip is the end nearer the camera's foot on the board:
+  // parts sticking out of the board appear pushed away from it
+  if(foot&&cam.hI2B){
+    const toB=(t)=>{const x=mx+ux*t,y=my+uy*t;return applyH(cam.hI2B,(x+.5)/W,(y+.5)/H)};
+    const pa=toB(tmin),pb=toB(tmax),da=Math.hypot(pa[0]-foot.x,pa[1]-foot.y),db=Math.hypot(pb[0]-foot.x,pb[1]-foot.y);
+    if(Math.abs(da-db)>4)lowTip=da<db;
+  }
   let sx=0,sy=0,c=0;
   for(let k=0;k<n;k++){if(lowTip?T[k]<=tmin+0.05*len:T[k]>=tmax-0.05*len){sx+=best[k]%W;sy+=(best[k]/W)|0;c++}}
   return c?[sx/c,sy/c]:[mx,my];
@@ -916,7 +949,13 @@ function detectBoard(src,sw,sh){
     if(L[i]){xs.push(i%W);ys.push((i/W)|0)}}
   if(xs.length<300)return{err:'Couldn\'t see the red and green rings. Check the whole board is in view and well lit.'};
   const med=a=>{const s=Float32Array.from(a).sort();return s[s.length>>1]};
-  const cx=med(xs),cy=med(ys),NR=180,rays=[];
+  // the board is where red and green sit close together (felt panels or a red wall are one colour)
+  let cx=med(xs),cy=med(ys);
+  {const S=16,gw=Math.ceil(W/S),gh=Math.ceil(H/S),rc=new Uint16Array(gw*gh),gc=new Uint16Array(gw*gh);
+   for(let i=0;i<W*H;i++)if(L[i]){const k=((i/W/S)|0)*gw+(((i%W)/S)|0);if(L[i]==1)rc[k]++;else gc[k]++}
+   const bx=[],by=[];for(let k=0;k<gw*gh;k++)if(rc[k]>=2&&gc[k]>=2){bx.push((k%gw+.5)*S);by.push(((k/gw)|0)*S+S/2)}
+   if(bx.length>=4){cx=med(bx);cy=med(by)}}
+  const NR=180,rays=[];
   for(let k=0;k<NR;k++){
     const a=k/NR*2*Math.PI,ca=Math.cos(a),sa=Math.sin(a),list=[];let run=0,gap=0;
     for(let r=1;;r++){const px=Math.round(cx+ca*r),py=Math.round(cy+sa*r);if(px<0||py<0||px>=W||py>=H)break;
